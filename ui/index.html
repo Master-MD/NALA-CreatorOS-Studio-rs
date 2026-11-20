@@ -1,0 +1,457 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>NALA-CreatorOS-Studio-rs · Native Rust Cinema &amp; ComfyUI Engine</title>
+<style>
+  :root {
+    --bg: #0a0c10;
+    --panel: #12151c;
+    --panel-2: #171b24;
+    --border: rgba(255,255,255,0.08);
+    --text: #e8ecf4;
+    --muted: #8a95a8;
+    --accent: #10b981;
+    --accent-2: #f59e0b;
+    --danger: #ef4444;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: radial-gradient(1200px 600px at 80% -10%, rgba(16,185,129,0.08), transparent), var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    line-height: 1.45;
+  }
+  header {
+    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    padding: 14px 22px; border-bottom: 1px solid var(--border);
+    background: rgba(10,12,16,0.88); backdrop-filter: blur(12px);
+    position: sticky; top: 0; z-index: 20;
+  }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .badge {
+    font-family: var(--mono); font-size: 11px; letter-spacing: 0.06em;
+    padding: 3px 8px; border-radius: 6px;
+    background: rgba(16,185,129,0.14); color: var(--accent); border: 1px solid rgba(16,185,129,0.3);
+  }
+  .badge.amber { background: rgba(245,158,11,0.14); color: var(--accent-2); border-color: rgba(245,158,11,0.3); }
+  .brand h1 { margin: 0; font-size: 16px; font-weight: 650; letter-spacing: -0.01em; }
+  .status-row { display: flex; gap: 10px; align-items: center; font-family: var(--mono); font-size: 12px; color: var(--muted); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); display: inline-block; margin-right: 6px; }
+  .dot.off { background: var(--accent-2); }
+  nav {
+    display: flex; gap: 6px; padding: 10px 22px; border-bottom: 1px solid var(--border);
+    overflow-x: auto; background: var(--panel);
+  }
+  nav button {
+    background: transparent; border: 1px solid transparent; color: var(--muted);
+    padding: 7px 13px; border-radius: 8px; cursor: pointer; font-size: 13px; font-weight: 500;
+    transition: all .15s ease; white-space: nowrap;
+  }
+  nav button:hover { color: var(--text); background: rgba(255,255,255,0.04); }
+  nav button.active {
+    color: var(--text); background: var(--panel-2); border-color: rgba(16,185,129,0.35);
+    box-shadow: inset 0 -2px 0 var(--accent);
+  }
+  main { max-width: 1380px; margin: 0 auto; padding: 20px 22px 48px; }
+  section.tab { display: none; }
+  section.tab.active { display: block; }
+  .grid-2 { display: grid; grid-template-columns: 1.15fr 1fr; gap: 18px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+  @media (max-width: 920px) { .grid-2, .grid-3 { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 18px;
+  }
+  .card h2 { margin: 0 0 12px; font-size: 15px; font-weight: 600; display: flex; justify-content: space-between; align-items: center; }
+  .field { margin-bottom: 11px; }
+  .field label { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin-bottom: 5px; }
+  input, select, textarea {
+    width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; padding: 9px 11px; font-size: 13px; font-family: inherit;
+  }
+  textarea { min-height: 76px; resize: vertical; }
+  .row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .btn {
+    background: var(--accent); color: #04130d; border: none; border-radius: 8px;
+    padding: 9px 15px; font-weight: 650; font-size: 13px; cursor: pointer;
+  }
+  .btn.sec { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); }
+  .btn:hover { filter: brightness(1.08); }
+  pre.out {
+    background: #06080b; border: 1px solid var(--border); border-radius: 10px;
+    padding: 14px; font-family: var(--mono); font-size: 12px; color: #d5f5e8;
+    overflow: auto; max-height: 440px; white-space: pre-wrap; word-break: break-word;
+  }
+  .look-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; margin-top: 12px; }
+  .look-item {
+    background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; padding: 12px;
+    cursor: pointer; transition: border-color .15s;
+  }
+  .look-item:hover { border-color: rgba(16,185,129,0.5); }
+  .look-item .fam { font-size: 10px; text-transform: uppercase; color: var(--accent); letter-spacing: 0.06em; }
+  .look-item .name { font-size: 13px; font-weight: 600; margin: 3px 0; }
+  .look-item .desc { font-size: 11px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .split-demo {
+    position: relative; height: 220px; border-radius: 10px; overflow: hidden;
+    border: 1px solid var(--border); user-select: none; margin: 12px 0;
+  }
+  .split-before, .split-after {
+    position: absolute; inset: 0; display: flex; align-items: flex-end; padding: 14px; font-family: var(--mono); font-size: 12px;
+  }
+  .split-before {
+    background: repeating-linear-gradient(45deg, #1b1d22, #1b1d22 8px, #23262e 8px, #23262e 16px);
+    color: #9ca3af; filter: blur(0.6px) saturate(0.2);
+  }
+  .split-after {
+    background: linear-gradient(135deg, #064e3b, #0f172a 55%, #78350f);
+    color: #ecfdf5; clip-path: inset(0 0 0 50%); justify-content: flex-end;
+  }
+  .split-bar {
+    position: absolute; top: 0; bottom: 0; left: 50%; width: 2px; background: var(--accent);
+    box-shadow: 0 0 12px rgba(16,185,129,0.8); pointer-events: none;
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <h1>NALA-CreatorOS-Studio-rs</h1>
+    <span class="badge">100% NATIVE RUST</span>
+    <span class="badge amber">0 PYTHON · 0 NODE</span>
+  </div>
+  <div class="status-row" id="machineBar">
+    <span><span class="dot off"></span>Probing engine…</span>
+  </div>
+</header>
+
+<nav id="tabs">
+  <button class="active" data-tab="cinema">P1 · Shot-Card &amp; 56 Looks</button>
+  <button data-tab="turbo">P3/P4 · 4-Step Turbo &amp; VRAM</button>
+  <button data-tab="director">P5/P6 · Coverage, Re-Shoot &amp; Ripple</button>
+  <button data-tab="persona">P7 · Persona LoRA &amp; Trainer</button>
+  <button data-tab="workflows">P8 · Workflows &amp; SeedVR2</button>
+</nav>
+
+<main>
+  <!-- TAB 1: P1 Shot-Card & 56 Looks -->
+  <section class="tab active" id="tab-cinema">
+    <div class="grid-2">
+      <div class="card">
+        <h2>Cinema Shot-Card Director <span class="badge">Direct, Don't Prompt</span></h2>
+        <div class="field">
+          <label>Scene Description</label>
+          <textarea id="scScene">DJ performing on an underground neon club stage with volumetric laser beams and atmospheric haze</textarea>
+        </div>
+        <div class="row">
+          <div class="field"><label>Camera Body</label><select id="scBody"></select></div>
+          <div class="field"><label>Lens Optic</label><select id="scOptic"></select></div>
+        </div>
+        <div class="row">
+          <div class="field"><label>Focal Length</label><select id="scFocal"></select></div>
+          <div class="field"><label>Aperture</label><select id="scAperture"></select></div>
+        </div>
+        <div class="row">
+          <div class="field"><label>Framing</label><select id="scFraming"></select></div>
+          <div class="field"><label>Lighting</label><select id="scLighting"></select></div>
+        </div>
+        <div class="row">
+          <div class="field"><label>Film Stock</label><select id="scFilm"></select></div>
+          <div class="field"><label>Mood / Color Grade</label>
+            <div class="row"><select id="scMood"></select><select id="scGrade"></select></div>
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;margin-top:8px;">
+          <button class="btn" onclick="composeCard()">Compose Director Prompt</button>
+          <button class="btn sec" onclick="runCoverage()">Generate 3-Shot Coverage</button>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Composed Output &amp; 4-Light Sweep</h2>
+        <pre class="out" id="scOut">Click "Compose Director Prompt" to synthesize English cinema instructions.</pre>
+      </div>
+    </div>
+    <div class="card" style="margin-top:18px;">
+      <h2>56 Curated Studio Looks <input id="lookSearch" placeholder="Filter looks (e.g. noir, manga, film, neon)…" style="max-width:280px;" oninput="renderLooks()" /></h2>
+      <div class="look-grid" id="looksGrid"></div>
+    </div>
+  </section>
+
+  <!-- TAB 2: P3/P4 Turbo & VRAM -->
+  <section class="tab" id="tab-turbo">
+    <div class="grid-2">
+      <div class="card">
+        <h2>4-Step Turbo Recipe + Adaptive VRAM Swapper</h2>
+        <div class="row">
+          <div class="field">
+            <label>Turbo Recipe (P3)</label>
+            <select id="tbRecipe">
+              <option value="wan22_vace_4step">Wan 2.2 Fun VACE 4-Step lightx2v (440s → 59s)</option>
+              <option value="qwen_edit_4step">Qwen-Image-Edit 4-Step Lightning (44s → 7s)</option>
+              <option value="ltx_transition">LTX-2.5 Shot-to-Shot Transition Morph</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>Target VRAM Profile (P4)</label>
+            <select id="tbVram">
+              <option value="24">24 GB+ (Full FP8/BF16)</option>
+              <option value="16">16 GB (Balanced)</option>
+              <option value="12">12 GB (Klein 4B / Compact)</option>
+              <option value="8" selected>8 GB (GGUF Q4 + 480p Clamp)</option>
+            </select>
+          </div>
+        </div>
+        <div class="row">
+          <div class="field"><label>Source Image</label><input id="tbSrc" value="hero_frame_01.png" /></div>
+          <div class="field"><label>End Image (Transitions)</label><input id="tbEnd" value="hero_frame_02.png" /></div>
+        </div>
+        <div class="field"><label>Director Instruction</label><input id="tbPrompt" value="Smooth cinematic push-in under neon club lights, subtle atmospheric haze" /></div>
+        <button class="btn" onclick="buildTurbo()">Build &amp; VRAM-Optimize ComfyUI Graph</button>
+      </div>
+      <div class="card">
+        <h2>Optimized ComfyUI API Graph &amp; VRAM Swaps</h2>
+        <pre class="out" id="tbOut">Select a recipe and target VRAM profile to inspect the exact ComfyUI API graph and automatic GGUF/480p swaps.</pre>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 3: P5/P6 Coverage, Re-Shoot & Ripple -->
+  <section class="tab" id="tab-director">
+    <div class="grid-2">
+      <div class="card">
+        <h2>P5 · Re-Shoot Angle (LTX-2.3 CrossView-Warp)</h2>
+        <div class="row">
+          <div class="field"><label>Source Clip</label><input id="rsSrc" value="stage_take_01.mp4" /></div>
+          <div class="field">
+            <label>Camera Angle / Trajectory</label>
+            <select id="rsPreset">
+              <option value="orbit">360° Orbit (-50° → +50°)</option>
+              <option value="sweep">Horizontal Sweep (-35° → +35°)</option>
+              <option value="crane-down">Crane Down (+35° → 0°)</option>
+              <option value="low-angle">Low Angle (Az +15°, El -15°)</option>
+              <option value="high-angle">High Angle (Az -15°, El +25°)</option>
+            </select>
+          </div>
+        </div>
+        <button class="btn" onclick="buildReshoot()">Build Re-Shoot Graph</button>
+        <hr style="border-color:var(--border);margin:18px 0;" />
+        <h2>P6 · Ripple ("Paint-a-Plate" Video Element Swap)</h2>
+        <div class="row">
+          <div class="field"><label>Target Element</label><input id="rpTarget" value="black leather jacket" /></div>
+          <div class="field"><label>Replacement</label><input id="rpRep" value="tactical cyberpunk neon hoodie" /></div>
+        </div>
+        <button class="btn" onclick="buildRipple()">Build Ripple Temporal Swap Graph</button>
+      </div>
+      <div class="card">
+        <h2>Generated Director Graph</h2>
+        <pre class="out" id="dirOut">Run Re-Shoot or Ripple to inspect the executable ComfyUI API graph.</pre>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 4: P7 Persona & Trainer -->
+  <section class="tab" id="tab-persona">
+    <div class="grid-2">
+      <div class="card">
+        <h2>P7 · In-UI Character Identity LoRA Trainer (ai-toolkit)</h2>
+        <div class="row">
+          <div class="field"><label>Character Job ID</label><input id="trId" value="hero_identity_v1" /></div>
+          <div class="field"><label>Trigger Token</label><input id="trTrig" value="hero_tok" /></div>
+        </div>
+        <div class="row">
+          <div class="field">
+            <label>Base Engine</label>
+            <select id="trEngine">
+              <option value="klein">FLUX.2 Klein 9B (1.5s/step)</option>
+              <option value="flux3">FLUX 3 Klein 5.6B BF16 (2.0s/step)</option>
+              <option value="krea">Krea 2 Raw BF16 (2.7s/step)</option>
+            </select>
+          </div>
+          <div class="field"><label>Training Steps</label><input id="trSteps" type="number" value="1000" /></div>
+        </div>
+        <button class="btn" onclick="planTraining()">Generate ai-toolkit YAML Plan</button>
+      </div>
+      <div class="card">
+        <h2>Generated Training Config &amp; Duration Estimate</h2>
+        <pre class="out" id="trOut">Click "Generate ai-toolkit YAML Plan" to inspect the clean-room LoRA training job.</pre>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 5: P8 Workflows & SeedVR2 -->
+  <section class="tab" id="tab-workflows">
+    <div class="grid-2">
+      <div class="card">
+        <h2>P8 · SeedVR2 HD Restoration &amp; Before/After Slider</h2>
+        <div class="split-demo" id="splitBox">
+          <div class="split-before">BEFORE · Damaged / Low-Res Source</div>
+          <div class="split-after" id="splitAfter">AFTER · SeedVR2 HD + Clean Grade</div>
+          <div class="split-bar" id="splitBar"></div>
+        </div>
+        <input type="range" min="5" max="95" value="50" oninput="moveSplit(this.value)" />
+        <div class="row" style="margin-top:10px;">
+          <div class="field"><label>Media Type</label><select id="svMedia"><option value="photo">Photo</option><option value="video">Video</option></select></div>
+          <div class="field"><label>Source Filename</label><input id="svSrc" value="archive_scan.png" /></div>
+        </div>
+        <button class="btn" onclick="planRestore()">Build SeedVR2 Restore Pipeline</button>
+      </div>
+      <div class="card">
+        <h2>"Nothing is a Black Box" · Bundled Workflows (<span id="wfCount">0</span>)</h2>
+        <pre class="out" id="wfOut">Loading workflows…</pre>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+let LOOKS = [];
+document.querySelectorAll('#tabs button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('#tabs button').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('section.tab').forEach(s => s.classList.remove('active'));
+    btn.classList.add('active');
+    document.getElementById('tab-' + btn.dataset.tab).classList.add('active');
+  });
+});
+
+function fillSelect(id, list, def) {
+  const el = document.getElementById(id);
+  el.innerHTML = list.map(x => {
+    const val = typeof x === 'string' ? x : x.id;
+    const lbl = typeof x === 'string' ? x : x.label;
+    return `<option value="${val}" ${val === def ? 'selected' : ''}>${lbl}</option>`;
+  }).join('');
+}
+
+async function init() {
+  const [health, machine, cat, looks, wfs] = await Promise.all([
+    fetch('/api/health').then(r => r.json()),
+    fetch('/api/machine').then(r => r.json()),
+    fetch('/api/cinema/catalog').then(r => r.json()),
+    fetch('/api/looks').then(r => r.json()),
+    fetch('/api/workflows').then(r => r.json()),
+  ]);
+  const bar = document.getElementById('machineBar');
+  const dot = machine.reachable ? 'dot' : 'dot off';
+  bar.innerHTML = `<span><span class="${dot}"></span>ComfyUI: ${machine.reachable ? 'ONLINE' : 'STANDBY'} · VRAM Profile: ${machine.vram_profile_gb} GB · v${health.version}</span>`;
+
+  fillSelect('scBody', cat.camera_bodies, 'cine-num');
+  fillSelect('scOptic', cat.lens_optics, 'anamorphique');
+  fillSelect('scFocal', cat.focal_lengths, '35mm');
+  fillSelect('scAperture', cat.apertures, 'f1.4');
+  fillSelect('scFraming', cat.framings, 'americain');
+  fillSelect('scLighting', cat.lightings, 'neon');
+  fillSelect('scFilm', cat.film_stocks, 'cine-500');
+  fillSelect('scMood', cat.moods, 'clip');
+  fillSelect('scGrade', cat.color_grades, 'teal-orange');
+
+  LOOKS = looks.looks || [];
+  renderLooks();
+  document.getElementById('wfCount').textContent = wfs.count || 0;
+  document.getElementById('wfOut').textContent = JSON.stringify(wfs.workflows || [], null, 2);
+}
+
+function renderLooks() {
+  const q = (document.getElementById('lookSearch').value || '').toLowerCase();
+  const filtered = LOOKS.filter(l => !q || (l.id + ' ' + l.label + ' ' + l.en + ' ' + l.famille + ' ' + l.consigne).toLowerCase().includes(q));
+  document.getElementById('looksGrid').innerHTML = filtered.map(l => `
+    <div class="look-item" onclick="selectLook('${l.id}')">
+      <div class="fam">${l.famille || 'Studio'}</div>
+      <div class="name">${l.en || l.label}</div>
+      <div class="desc">${l.consigne}</div>
+    </div>`).join('');
+}
+
+function selectLook(id) {
+  const l = LOOKS.find(x => x.id === id);
+  if (l) document.getElementById('scOut').textContent = JSON.stringify(l, null, 2);
+}
+
+function currentCard() {
+  return {
+    scene: document.getElementById('scScene').value,
+    camera_body: document.getElementById('scBody').value,
+    lens_optic: document.getElementById('scOptic').value,
+    focal_length: document.getElementById('scFocal').value,
+    aperture: document.getElementById('scAperture').value,
+    framing: document.getElementById('scFraming').value,
+    lighting: document.getElementById('scLighting').value,
+    film_stock: document.getElementById('scFilm').value,
+    mood: document.getElementById('scMood').value,
+    color_grade: document.getElementById('scGrade').value,
+    palette: ['#14787d', '#f5781e']
+  };
+}
+
+async function composeCard() {
+  const r = await fetch('/api/cinema/compose', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(currentCard()) }).then(x => x.json());
+  document.getElementById('scOut').textContent = JSON.stringify(r, null, 2);
+}
+
+async function runCoverage() {
+  const r = await fetch('/api/director/coverage', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(currentCard()) }).then(x => x.json());
+  document.getElementById('scOut').textContent = JSON.stringify(r, null, 2);
+}
+
+async function buildTurbo() {
+  const payload = {
+    recipe: document.getElementById('tbRecipe').value,
+    source_image: document.getElementById('tbSrc').value,
+    end_image: document.getElementById('tbEnd').value,
+    prompt: document.getElementById('tbPrompt').value,
+    vram_profile_gb: Number(document.getElementById('tbVram').value),
+    seed: 42
+  };
+  const r = await fetch('/api/turbo/build', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload) }).then(x => x.json());
+  document.getElementById('tbOut').textContent = JSON.stringify(r, null, 2);
+}
+
+async function buildReshoot() {
+  const payload = { source_video: document.getElementById('rsSrc').value, preset: document.getElementById('rsPreset').value };
+  const r = await fetch('/api/director/reshoot', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload) }).then(x => x.json());
+  document.getElementById('dirOut').textContent = JSON.stringify(r, null, 2);
+}
+
+async function buildRipple() {
+  const payload = {
+    source_video: document.getElementById('rsSrc').value,
+    target: document.getElementById('rpTarget').value,
+    replacement: document.getElementById('rpRep').value
+  };
+  const r = await fetch('/api/director/ripple', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload) }).then(x => x.json());
+  document.getElementById('dirOut').textContent = JSON.stringify(r, null, 2);
+}
+
+async function planTraining() {
+  const payload = {
+    job_id: document.getElementById('trId').value,
+    trigger_word: document.getElementById('trTrig').value,
+    engine: document.getElementById('trEngine').value,
+    steps: Number(document.getElementById('trSteps').value)
+  };
+  const r = await fetch('/api/training/plan', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload) }).then(x => x.json());
+  document.getElementById('trOut').textContent = r.config_yaml ? `${r.config_yaml}\n# Estimated: ${Math.round(r.estimated_seconds / 60)} min` : JSON.stringify(r, null, 2);
+}
+
+async function planRestore() {
+  const payload = {
+    media: document.getElementById('svMedia').value,
+    source: document.getElementById('svSrc').value,
+    clean: true, colorize: true, hd_upscale: true, target_resolution: 1440
+  };
+  const r = await fetch('/api/restore/plan', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload) }).then(x => x.json());
+  document.getElementById('wfOut').textContent = JSON.stringify(r, null, 2);
+}
+
+function moveSplit(val) {
+  document.getElementById('splitAfter').style.clipPath = `inset(0 0 0 ${val}%)`;
+  document.getElementById('splitBar').style.left = `${val}%`;
+}
+
+init();
+</script>
+</body>
+</html>

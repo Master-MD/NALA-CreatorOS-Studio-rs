@@ -1,4 +1,9 @@
-node_modules
-dist
-*.local
+/target
+Cargo.lock
+.DS_Store
+*.tmp
 .env
+nala.env
+data/runtime/
+data/entrainements/
+data/personas.json

@@ -1,0 +1,26 @@
+[package]
+name = "nala-creatoros-studio-rs"
+version = "1.0.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "100% Native Safe Rust AI Cinema, ComfyUI Turbo-Recipe, Adaptive VRAM-Swapper, Auto-Clip-QA & MCP Studio Engine (Clean-Room Rust port & NALA-CineSync-Studio v4.2.0 scaffold)"
+repository = "https://github.com/Master-MD/NALA-CreatorOS-Studio-rs"
+
+[lib]
+name = "nala_creatoros_studio_rs"
+path = "src/lib.rs"
+
+[[bin]]
+name = "nala-creatoros-studio-rs"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

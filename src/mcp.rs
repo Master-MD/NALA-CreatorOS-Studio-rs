@@ -1,0 +1,580 @@
+//! Native Rust JSON-RPC 2.0 MCP Server (both `--stdio-mcp` and `POST /api/mcp`).
+//!
+//! Exposes 16 structured studio tools covering all 8 CreatorOS-Studio Pearls (`P1`–`P8`)
+//! for `NALA-CineSync-Studio v4.2.0`, `NALA-MCP-cORe`, Antigravity, Gemini CLI & ZCode.
+
+use crate::cinema::{self, ShotCard};
+use crate::clip_qa;
+use crate::comfy;
+use crate::director;
+use crate::persona::{self, LoraArch, Persona, PersonaVault};
+use crate::turbo;
+use crate::vram;
+use crate::workflows;
+use crate::VERSION;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::io::{BufRead, Write};
+use std::path::{Path, PathBuf};
+
+const PROTOCOL_VERSION: &str = "2025-06-18";
+
+pub struct McpContext {
+    pub comfy_url: String,
+    pub workflows_dir: PathBuf,
+    pub data_dir: PathBuf,
+}
+
+impl McpContext {
+    pub fn from_env() -> Self {
+        let root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let wf = std::env::var("CREATOROS_WORKFLOWS_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| root.join("workflows"));
+        let data = std::env::var("CREATOROS_DATA_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| root.join("data").join("runtime"));
+        Self {
+            comfy_url: comfy::default_comfy_url(),
+            workflows_dir: wf,
+            data_dir: data,
+        }
+    }
+
+    pub fn persona_path(&self) -> PathBuf {
+        self.data_dir.join("personas.json")
+    }
+}
+
+pub fn tools_list() -> Value {
+    json!([
+        {
+            "name": "machine_status",
+            "description": "Probe ComfyUI connectivity, GPU VRAM, active 24/16/12/8 GB VRAM tier profile, queue length, and engine version.",
+            "inputSchema": { "type": "object", "properties": { "comfy_url": { "type": "string" } } }
+        },
+        {
+            "name": "compose_shot_card",
+            "description": "P1 Direct-Don't-Prompt: Compose a natural English cinema prompt (and optional 4-light sweep) from camera body, lens, focal length, aperture, framing, lighting, film stock, mood, grade, and hex palette.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "scene": { "type": "string" },
+                    "camera_body": { "type": "string", "default": "cine-num" },
+                    "lens_optic": { "type": "string", "default": "anamorphique" },
+                    "focal_length": { "type": "string", "default": "50mm" },
+                    "aperture": { "type": "string", "default": "f1.4" },
+                    "framing": { "type": "string", "default": "poitrine" },
+                    "lighting": { "type": "string", "default": "heure-doree" },
+                    "film_stock": { "type": "string", "default": "portra" },
+                    "mood": { "type": "string", "default": "clip" },
+                    "color_grade": { "type": "string", "default": "teal-orange" },
+                    "palette": { "type": "array", "items": { "type": "string" } },
+                    "four_light_sweep": { "type": "boolean", "default": false }
+                },
+                "required": ["scene"]
+            }
+        },
+        {
+            "name": "list_looks",
+            "description": "P1: List or search all 56 curated CreatorOS studio looks (editorial, cinema, comic, 3D, retouch).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string" },
+                    "family": { "type": "string" }
+                }
+            }
+        },
+        {
+            "name": "list_camera_presets",
+            "description": "P1: List one-click camera motion & FX presets (LTX-2.5 camera LoRAs, Wan 2.2 Fun Camera, Wan 2.1 Remade FX) and 10 Relight setups.",
+            "inputSchema": { "type": "object", "properties": {} }
+        },
+        {
+            "name": "check_clip_qa",
+            "description": "P2 Zero-Python Auto-Clip-QA: Inspect a local video clip with native Rust + FFmpeg for black frames, frozen segments, mid-shot jump cuts, heavy blur, and optional loop-seam SSIM, returning an Auto-Retake decision.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string" },
+                    "take": { "type": "integer", "default": 1 },
+                    "check_loop_seam": { "type": "boolean", "default": false }
+                },
+                "required": ["path"]
+            }
+        },
+        {
+            "name": "detect_video_cuts",
+            "description": "P2 Shot-Cut Detector: Detect hard editorial cuts in a video file for shot-by-shot rendering.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "path": { "type": "string" } },
+                "required": ["path"]
+            }
+        },
+        {
+            "name": "build_turbo_graph",
+            "description": "P3 Turbo Recipes: Build a 4-step Qwen-Image-Edit Lightning, 4-step Wan 2.2 Fun VACE lightx2v, or LTX-2.5 Transition Morph ComfyUI API graph (with optional automatic VRAM downgrade and Persona LoRA stacking).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "recipe": { "type": "string", "enum": ["qwen_edit_4step", "wan22_vace_4step", "ltx_transition"] },
+                    "source_image": { "type": "string" },
+                    "end_image": { "type": "string" },
+                    "prompt": { "type": "string" },
+                    "effect": { "type": "string", "default": "morph" },
+                    "width": { "type": "integer", "default": 1280 },
+                    "height": { "type": "integer", "default": 720 },
+                    "seconds": { "type": "integer", "default": 5 },
+                    "aspect": { "type": "string", "default": "16:9" },
+                    "seed": { "type": "integer", "default": 42 },
+                    "vram_profile_gb": { "type": "integer", "default": 24 },
+                    "submit": { "type": "boolean", "default": false }
+                },
+                "required": ["recipe", "source_image"]
+            }
+        },
+        {
+            "name": "downgrade_workflow_vram",
+            "description": "P4 Adaptive VRAM Swapper: Rewrite heavy FP16/FP8 loaders in a ComfyUI API graph to fit 24, 16, 12, or 8 GB VRAM (including 8 GB 480p Wan clamp).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "graph": { "type": "object" },
+                    "profile_gb": { "type": "integer", "enum": [24, 16, 12, 8] }
+                },
+                "required": ["graph", "profile_gb"]
+            }
+        },
+        {
+            "name": "build_coverage_shots",
+            "description": "P5 Coverage 3-Pack: Generate coordinated Wide (24mm) + Medium 3/4 (50mm) + Close-Up (85mm) shot prompts from one Shot-Card.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "scene": { "type": "string" },
+                    "lighting": { "type": "string", "default": "neon" },
+                    "mood": { "type": "string", "default": "clip" },
+                    "color_grade": { "type": "string", "default": "teal-orange" }
+                },
+                "required": ["scene"]
+            }
+        },
+        {
+            "name": "build_reshoot_graph",
+            "description": "P5 Re-Shoot Angle: Build an LTX-2.3 CrossView-Warp v2 ComfyUI API graph to re-shoot a video clip from a new angle or 3D camera trajectory.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "source_video": { "type": "string" },
+                    "preset": { "type": "string", "enum": ["low-angle", "high-angle", "profile-left", "profile-right", "sweep", "crane-down", "orbit"] },
+                    "azimuth": { "type": "number" },
+                    "elevation": { "type": "number" },
+                    "prompt": { "type": "string", "default": "" },
+                    "width": { "type": "integer", "default": 1280 },
+                    "height": { "type": "integer", "default": 720 },
+                    "duration_s": { "type": "number", "default": 5.0 },
+                    "seed": { "type": "integer", "default": 42 }
+                },
+                "required": ["source_video"]
+            }
+        },
+        {
+            "name": "build_ripple_graph",
+            "description": "P6 Ripple Paint-a-Plate: Build a 3-stage SAM3 + Frame-1 edit + LTX25_Ripple_v11 temporal propagation graph to swap an object/garment in a video without flicker.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "source_video": { "type": "string" },
+                    "target": { "type": "string" },
+                    "replacement": { "type": "string" },
+                    "width": { "type": "integer", "default": 1280 },
+                    "height": { "type": "integer", "default": 720 },
+                    "duration_s": { "type": "number", "default": 4.0 },
+                    "has_audio": { "type": "boolean", "default": true },
+                    "seed": { "type": "integer", "default": 42 }
+                },
+                "required": ["source_video", "target", "replacement"]
+            }
+        },
+        {
+            "name": "manage_personas",
+            "description": "P7 Persona Vault: List characters, upsert a character with multi-architecture LoRAs (krea/klein/flux3/video), or switch active character.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": { "type": "string", "enum": ["list", "upsert", "set_active"], "default": "list" },
+                    "persona": { "type": "object" },
+                    "active_id": { "type": "string" }
+                }
+            }
+        },
+        {
+            "name": "prepare_lora_training",
+            "description": "P7 In-UI Identity LoRA Trainer: Generate an ai-toolkit YAML training plan and time estimate for FLUX.2 Klein 9B, Krea 2, or FLUX 3 Klein.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "job_id": { "type": "string" },
+                    "engine": { "type": "string", "enum": ["klein", "krea", "flux3"], "default": "klein" },
+                    "trigger_word": { "type": "string" },
+                    "steps": { "type": "integer", "default": 1000 }
+                },
+                "required": ["job_id", "trigger_word"]
+            }
+        },
+        {
+            "name": "list_workflows",
+            "description": "P8 Nothing-is-a-Black-Box: List all bundled ComfyUI workflows with format (api/editor), node count, and template slots.",
+            "inputSchema": { "type": "object", "properties": {} }
+        },
+        {
+            "name": "convert_comfy_editor_to_api",
+            "description": "P8: Convert a ComfyUI Editor-format workflow JSON into executable API format using object_info metadata.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "editor_json": { "type": "object" },
+                    "object_info": { "type": "object" }
+                },
+                "required": ["editor_json", "object_info"]
+            }
+        },
+        {
+            "name": "plan_seedvr_restore",
+            "description": "P8 SeedVR2 HD Restoration: Plan photo or video restoration, colorization, 2-pass stabilization, and SeedVR2 HD upscaling.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "media": { "type": "string", "enum": ["photo", "video"], "default": "photo" },
+                    "source": { "type": "string" },
+                    "clean": { "type": "boolean", "default": true },
+                    "colorize": { "type": "boolean", "default": false },
+                    "hd_upscale": { "type": "boolean", "default": true },
+                    "stabilize": { "type": "boolean", "default": false },
+                    "target_resolution": { "type": "integer", "default": 1440 },
+                    "seed": { "type": "integer", "default": 42 }
+                },
+                "required": ["source"]
+            }
+        }
+    ])
+}
+
+pub fn dispatch_tool(ctx: &McpContext, name: &str, args: &Value) -> Result<Value, String> {
+    match name {
+        "machine_status" => {
+            let url = args["comfy_url"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&ctx.comfy_url);
+            let st = comfy::probe_machine(url);
+            Ok(json!({
+                "engine": "NALA-CreatorOS-Studio-rs",
+                "version": VERSION,
+                "zero_python": true,
+                "zero_node": true,
+                "sovereign_no_person_lock": true,
+                "comfy": st,
+                "looks_count": cinema::studio_looks().len(),
+                "workflows_count": workflows::list_workflows(&ctx.workflows_dir).len(),
+            }))
+        }
+        "compose_shot_card" => {
+            let card: ShotCard = serde_json::from_value(args.clone()).map_err(|e| e.to_string())?;
+            let prompt = cinema::compose_shot_card(&card, None);
+            let sweep = if args["four_light_sweep"].as_bool().unwrap_or(false) {
+                Some(cinema::compose_four_light_sweep(&card))
+            } else {
+                None
+            };
+            Ok(json!({ "prompt": prompt, "four_light_sweep": sweep }))
+        }
+        "list_looks" => {
+            let items = cinema::filter_looks(args["query"].as_str(), args["family"].as_str());
+            Ok(json!({ "count": items.len(), "looks": items }))
+        }
+        "list_camera_presets" => Ok(json!({
+            "camera_motion_presets": cinema::CAMERA_MOTION_PRESETS,
+            "relight_presets": cinema::RELIGHT_PRESETS,
+            "transition_effects": turbo::TRANSITION_EFFECTS,
+            "ltx_ic_effects": turbo::LTX_IC_EFFECTS,
+        })),
+        "check_clip_qa" => {
+            let p = args["path"].as_str().ok_or("Missing 'path'")?;
+            let take = args["take"].as_u64().unwrap_or(1).clamp(1, 2) as u8;
+            let loop_chk = args["check_loop_seam"].as_bool().unwrap_or(false);
+            let rep = clip_qa::inspect_clip(Path::new(p), take, loop_chk)?;
+            Ok(serde_json::to_value(rep).map_err(|e| e.to_string())?)
+        }
+        "detect_video_cuts" => {
+            let p = args["path"].as_str().ok_or("Missing 'path'")?;
+            let res = clip_qa::detect_video_cuts(Path::new(p))?;
+            Ok(serde_json::to_value(res).map_err(|e| e.to_string())?)
+        }
+        "build_turbo_graph" => {
+            let recipe = args["recipe"].as_str().ok_or("Missing 'recipe'")?;
+            let src = args["source_image"].as_str().ok_or("Missing 'source_image'")?;
+            let prompt = args["prompt"].as_str().unwrap_or("cinematic lighting, high detail");
+            let seed = args["seed"].as_u64().unwrap_or(42);
+            let w = args["width"].as_u64().unwrap_or(1280) as u32;
+            let h = args["height"].as_u64().unwrap_or(720) as u32;
+            let secs = args["seconds"].as_u64().unwrap_or(5) as u32;
+            let vram_gb = args["vram_profile_gb"].as_u64().unwrap_or(24) as u32;
+            let (raw_graph, arch) = match recipe {
+                "qwen_edit_4step" => (
+                    turbo::build_qwen_edit_4step_graph(src, prompt, seed, "nala/qwen_4step"),
+                    LoraArch::Klein,
+                ),
+                "wan22_vace_4step" => (
+                    turbo::build_wan22_vace_4step_graph(src, prompt, w, h, secs * 16 + 1, seed, "nala/wan22_4step"),
+                    LoraArch::Video,
+                ),
+                "ltx_transition" => {
+                    let end = args["end_image"].as_str().ok_or("Missing 'end_image' for ltx_transition")?;
+                    let eff = args["effect"].as_str().unwrap_or("morph");
+                    let asp = args["aspect"].as_str().unwrap_or("16:9");
+                    (
+                        turbo::build_ltx_transition_graph(src, end, eff, secs, asp, seed, "nala/ltx_transition")?,
+                        LoraArch::Video,
+                    )
+                }
+                other => return Err(format!("Unknown recipe: {}", other)),
+            };
+            let vault = PersonaVault::load(&ctx.persona_path());
+            let prepared = comfy::prepare_graph(&raw_graph, vram_gb, None, vault.active_persona(), arch);
+            let submitted = if args["submit"].as_bool().unwrap_or(false) {
+                Some(comfy::submit_prompt(
+                    &ctx.comfy_url,
+                    "nala-creatoros-rs",
+                    &prepared.graph,
+                    Some(&ctx.data_dir.join("sidecars")),
+                    Some(&format!("{}_{}", recipe, seed)),
+                )?)
+            } else {
+                None
+            };
+            Ok(json!({
+                "prepared": prepared,
+                "submitted": submitted,
+            }))
+        }
+        "downgrade_workflow_vram" => {
+            let graph = args.get("graph").ok_or("Missing 'graph'")?;
+            let prof = args["profile_gb"].as_u64().unwrap_or(12) as u32;
+            let res = vram::downgrade_graph(graph, prof, None);
+            Ok(serde_json::to_value(res).map_err(|e| e.to_string())?)
+        }
+        "build_coverage_shots" => {
+            let card: ShotCard = serde_json::from_value(args.clone()).map_err(|e| e.to_string())?;
+            let plan = director::plan_three_shot_coverage(&card);
+            Ok(serde_json::to_value(plan).map_err(|e| e.to_string())?)
+        }
+        "build_reshoot_graph" => {
+            let src = args["source_video"].as_str().ok_or("Missing 'source_video'")?;
+            let dur = args["duration_s"].as_f64().unwrap_or(5.0) as f32;
+            let frames = turbo::ltx_frame_count(dur, 24);
+            let cam = director::resolve_reshoot_camera(
+                args["preset"].as_str(),
+                args["azimuth"].as_f64().map(|v| v as f32),
+                args["elevation"].as_f64().map(|v| v as f32),
+                None,
+                frames,
+            )?;
+            let g = director::build_reshoot_graph(
+                src,
+                &cam,
+                args["prompt"].as_str().unwrap_or(""),
+                args["width"].as_u64().unwrap_or(1280) as u32,
+                args["height"].as_u64().unwrap_or(720) as u32,
+                dur,
+                args["seed"].as_u64().unwrap_or(42),
+                "nala/reshoot",
+            )?;
+            Ok(json!({ "camera": cam, "graph": g }))
+        }
+        "build_ripple_graph" => {
+            let src = args["source_video"].as_str().ok_or("Missing 'source_video'")?;
+            let target = args["target"].as_str().ok_or("Missing 'target'")?;
+            let rep = args["replacement"].as_str().ok_or("Missing 'replacement'")?;
+            let g = director::build_ripple_video_edit_graph(
+                src,
+                target,
+                rep,
+                args["width"].as_u64().unwrap_or(1280) as u32,
+                args["height"].as_u64().unwrap_or(720) as u32,
+                args["duration_s"].as_f64().unwrap_or(4.0) as f32,
+                args["has_audio"].as_bool().unwrap_or(true),
+                args["seed"].as_u64().unwrap_or(42),
+                "nala/ripple",
+            )?;
+            Ok(json!({ "graph": g }))
+        }
+        "manage_personas" => {
+            let path = ctx.persona_path();
+            let mut vault = PersonaVault::load(&path);
+            let action = args["action"].as_str().unwrap_or("list");
+            match action {
+                "upsert" => {
+                    let p: Persona = serde_json::from_value(args["persona"].clone()).map_err(|e| e.to_string())?;
+                    let saved = vault.upsert(p);
+                    vault.save_atomic(&path)?;
+                    Ok(json!({ "saved": saved, "vault": vault }))
+                }
+                "set_active" => {
+                    let aid = args["active_id"].as_str().ok_or("Missing 'active_id'")?;
+                    if !vault.personas.iter().any(|p| p.id == aid) {
+                        return Err(format!("Persona '{}' not found", aid));
+                    }
+                    vault.active = Some(aid.to_string());
+                    vault.save_atomic(&path)?;
+                    Ok(json!({ "active": aid, "vault": vault }))
+                }
+                _ => Ok(serde_json::to_value(vault).map_err(|e| e.to_string())?),
+            }
+        }
+        "prepare_lora_training" => {
+            let jid = args["job_id"].as_str().ok_or("Missing 'job_id'")?;
+            let trig = args["trigger_word"].as_str().ok_or("Missing 'trigger_word'")?;
+            let eng = args["engine"].as_str().unwrap_or("klein");
+            let steps = args["steps"].as_u64().unwrap_or(1000) as u32;
+            let plan = persona::build_training_plan(
+                jid,
+                eng,
+                trig,
+                steps,
+                &ctx.data_dir.join("trainings"),
+                None,
+            )?;
+            Ok(serde_json::to_value(plan).map_err(|e| e.to_string())?)
+        }
+        "list_workflows" => {
+            let wfs = workflows::list_workflows(&ctx.workflows_dir);
+            Ok(json!({ "count": wfs.len(), "workflows": wfs }))
+        }
+        "convert_comfy_editor_to_api" => {
+            let ed = args.get("editor_json").ok_or("Missing 'editor_json'")?;
+            let oi = args.get("object_info").ok_or("Missing 'object_info'")?;
+            let res = workflows::editor_workflow_to_api(ed, oi);
+            Ok(serde_json::to_value(res).map_err(|e| e.to_string())?)
+        }
+        "plan_seedvr_restore" => {
+            let src = args["source"].as_str().ok_or("Missing 'source'")?;
+            let plan = workflows::plan_seedvr_restore(
+                args["media"].as_str().unwrap_or("photo"),
+                src,
+                args["clean"].as_bool().unwrap_or(true),
+                args["colorize"].as_bool().unwrap_or(false),
+                args["hd_upscale"].as_bool().unwrap_or(true),
+                args["stabilize"].as_bool().unwrap_or(false),
+                args["target_resolution"].as_u64().unwrap_or(1440) as u32,
+                args["seed"].as_u64().unwrap_or(42),
+            )?;
+            Ok(serde_json::to_value(plan).map_err(|e| e.to_string())?)
+        }
+        _ => Err(format!("Unknown MCP tool: {}", name)),
+    }
+}
+
+/// Handles a single JSON-RPC 2.0 MCP message and returns an optional response Value.
+pub fn handle_jsonrpc(ctx: &McpContext, req: &Value) -> Value {
+    let Some(id) = req.get("id").cloned() else {
+        return Value::Null; // Notification — no response
+    };
+    let method = req["method"].as_str().unwrap_or("");
+    let params = req.get("params").cloned().unwrap_or(Value::Null);
+    match method {
+        "initialize" => json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": {
+                "protocolVersion": params["protocolVersion"].as_str().unwrap_or(PROTOCOL_VERSION),
+                "capabilities": { "tools": {} },
+                "serverInfo": { "name": "nala-creatoros-studio-rs", "version": VERSION },
+                "instructions": "100% Native Safe Rust AI Cinema, ComfyUI Turbo-Recipe, Adaptive 8-24GB VRAM Swapper, Zero-Python Auto-Clip-QA, Camera Director & SeedVR2 Studio Engine."
+            }
+        }),
+        "ping" => json!({ "jsonrpc": "2.0", "id": id, "result": {} }),
+        "tools/list" => json!({ "jsonrpc": "2.0", "id": id, "result": { "tools": tools_list() } }),
+        "tools/call" => {
+            let name = params["name"].as_str().unwrap_or("");
+            let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+            match dispatch_tool(ctx, name, &args) {
+                Ok(result) => json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": {
+                        "content": [{ "type": "text", "text": serde_json::to_string_pretty(&result).unwrap_or_else(|_| result.to_string()) }],
+                        "structuredContent": result
+                    }
+                }),
+                Err(err) => json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": {
+                        "content": [{ "type": "text", "text": err }],
+                        "isError": true
+                    }
+                }),
+            }
+        }
+        _ => json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "error": { "code": -32601, "message": format!("Method not found: {}", method) }
+        }),
+    }
+}
+
+/// Runs the MCP server over stdin/stdout (one JSON-RPC 2.0 object per line).
+pub fn run_stdio_mcp(ctx: &McpContext) {
+    let stdin = std::io::stdin();
+    let mut stdout = std::io::stdout();
+    for line in stdin.lock().lines().map_while(Result::ok) {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let resp = match serde_json::from_str::<Value>(&line) {
+            Ok(req) => handle_jsonrpc(ctx, &req),
+            Err(_) => json!({ "jsonrpc": "2.0", "id": null, "error": { "code": -32700, "message": "Parse error" } }),
+        };
+        if !resp.is_null() {
+            let _ = writeln!(stdout, "{}", resp);
+            let _ = stdout.flush();
+        }
+    }
+}
+
+/// Helper to fill a workflow by ID with slot overrides.
+pub fn fill_named_workflow(workflows_dir: &Path, id: &str, slots: &HashMap<String, Value>) -> Result<Value, String> {
+    let raw = workflows::load_workflow_json(workflows_dir, id)?;
+    Ok(workflows::fill_workflow_slots(&raw, slots))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lists_all_16_mcp_tools_and_dispatches_shot_card() {
+        let ctx = McpContext::from_env();
+        let list = handle_jsonrpc(&ctx, &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }));
+        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 16);
+
+        let call = handle_jsonrpc(
+            &ctx,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {
+                    "name": "compose_shot_card",
+                    "arguments": { "scene": "cyberpunk rooftop concert", "four_light_sweep": true }
+                }
+            }),
+        );
+        assert!(call["result"]["isError"].is_null());
+        assert_eq!(call["result"]["structuredContent"]["four_light_sweep"].as_array().unwrap().len(), 4);
+    }
+}
