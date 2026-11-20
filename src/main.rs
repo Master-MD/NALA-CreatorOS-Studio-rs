@@ -2,7 +2,9 @@
 
 use nala_creatoros_studio_rs::cinema::{self, ShotCard};
 use nala_creatoros_studio_rs::director;
+use nala_creatoros_studio_rs::dream_rsi;
 use nala_creatoros_studio_rs::mcp::{self, McpContext};
+use nala_creatoros_studio_rs::nala_bridge;
 use nala_creatoros_studio_rs::persona::{self, LoraEntry};
 use nala_creatoros_studio_rs::server;
 use nala_creatoros_studio_rs::turbo;
@@ -12,6 +14,9 @@ use nala_creatoros_studio_rs::VERSION;
 use serde_json::json;
 use std::env;
 use std::path::Path;
+use std::process::Command;
+use std::thread;
+use std::time::Duration;
 
 fn run_self_test() -> Result<(), String> {
     if !nala_creatoros_studio_rs::version_ssot_ok() {
@@ -70,43 +75,85 @@ fn run_self_test() -> Result<(), String> {
     if count != 1 || stacked.get("persona_lora_0").is_none() {
         return Err("P7 Persona LoRA Stacker failed".into());
     }
-    // P8: SeedVR2 Restore + MCP Tools
+    // P8: SeedVR2 Restore + Dream 2-Click Gate + Multi-IDE Prompt + 22 MCP Tools
     let rest = workflows::plan_seedvr_restore("photo", "archive.png", true, true, true, false, 1440, 7)?;
     if rest.stages.len() != 2 {
         return Err("P8 SeedVR2 plan failed".into());
+    }
+    let ide_p = dream_rsi::compile_multi_ide_prompt("DREAM-COS-01-COMFY-WS-LIVE", "codex")?;
+    if ide_p["ends_with_mandatory_directive"] != true {
+        return Err("Dream Multi-IDE mandatory closing directive verification failed".into());
     }
     let ctx = McpContext::from_env();
     let mcp_ping = mcp::handle_jsonrpc(&ctx, &json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" }));
     if mcp_ping.get("result").is_none() {
         return Err("MCP JSON-RPC ping failed".into());
     }
-    let tools = mcp::tools_list();
-    let tool_count = tools.as_array().map(|a| a.len()).unwrap_or(0);
-    if tool_count < 16 {
-        return Err(format!("Expected >= 16 MCP tools, got {}", tool_count));
+    let tool_count = mcp::tools_list().as_array().map(|a| a.len()).unwrap_or(0);
+    if tool_count < 22 {
+        return Err(format!("Expected >= 22 MCP tools, got {}", tool_count));
     }
+    let ep = nala_bridge::discover_endpoints();
     let wf_count = workflows::list_workflows(Path::new("workflows")).len();
     println!(
         "{}",
         json!({
             "status": "PASS_SELF_TEST",
             "version": VERSION,
+            "os": env::consts::OS,
+            "arch": env::consts::ARCH,
             "zero_python": true,
             "zero_node": true,
-            "pearls_verified": ["P1_ShotCard_56Looks", "P2_ClipQA_Cuts", "P3_Turbo4Step", "P4_VRAM_8_24GB", "P5_Coverage_Reshoot", "P6_Ripple", "P7_PersonaLoRA_Trainer", "P8_WorkflowAPI_SeedVR2"],
+            "pearls_verified": [
+                "P1_ShotCard_56Looks",
+                "P2_ClipQA_Cuts",
+                "P3_Turbo4Step",
+                "P4_VRAM_8_24GB",
+                "P5_Coverage_Reshoot",
+                "P6_Ripple",
+                "P7_PersonaLoRA_Trainer",
+                "P8_WorkflowAPI_SeedVR2",
+                "NALA_Bridge_AppRegistry",
+                "Dream_RSI_2Click_MultiIDE"
+            ],
             "looks_count": looks.len(),
             "workflows_count": wf_count,
             "mcp_tools": tool_count,
-            "vram_8gb_swaps": dg.swaps.len()
+            "vram_8gb_swaps": dg.swaps.len(),
+            "config_source": ep.config_source
         })
     );
     Ok(())
+}
+
+fn open_browser(url: &str) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = Command::new("open").arg(url).status();
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let _ = Command::new("cmd").args(["/C", "start", "", url]).status();
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if env::var("DISPLAY").is_ok() || env::var("WAYLAND_DISPLAY").is_ok() {
+            let _ = Command::new("xdg-open").arg(url).status();
+        }
+    }
 }
 
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.iter().any(|a| a == "--version" || a == "-V") {
         println!("nala-creatoros-studio-rs {}", VERSION);
+        return;
+    }
+    if args.iter().any(|a| a == "--emit-sbom") {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&nala_creatoros_studio_rs::emit_cyclonedx_sbom()).unwrap_or_default()
+        );
         return;
     }
     if args.iter().any(|a| a == "--self-test") {
@@ -122,10 +169,16 @@ fn main() {
         return;
     }
     let bind = env::var("NALA_CREATOROS_BIND").unwrap_or_else(|_| "127.0.0.1".into());
-    let port: u16 = env::var("NALA_CREATOROS_PORT")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(8787);
+    let port = ctx.port;
+    let open_flag = args.iter().any(|a| a == "--open")
+        || (!args.iter().any(|a| a == "--headless") && cfg!(target_os = "windows"));
+    if open_flag {
+        let url = format!("http://127.0.0.1:{}", port);
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(350));
+            open_browser(&url);
+        });
+    }
     if let Err(e) = server::serve(&bind, port, ctx) {
         eprintln!("Server error: {}", e);
         std::process::exit(1);

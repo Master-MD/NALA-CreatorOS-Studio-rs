@@ -1,139 +1,186 @@
 <!doctype html>
-<html lang="en">
+<html lang="de">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>NALA-CreatorOS-Studio-rs · Native Rust Cinema &amp; ComfyUI Engine</title>
+<title>NALA-CreatorOS-Studio · Native Rust AI Cinema Workstation</title>
 <style>
   :root {
-    --bg: #0a0c10;
-    --panel: #12151c;
-    --panel-2: #171b24;
+    --bg: #07090d;
+    --surface: #0f131b;
+    --surface-2: #151b26;
+    --surface-3: #1c2433;
     --border: rgba(255,255,255,0.08);
-    --text: #e8ecf4;
-    --muted: #8a95a8;
+    --border-hi: rgba(16,185,129,0.42);
+    --text: #eef2f8;
+    --muted: #8b97aa;
     --accent: #10b981;
-    --accent-2: #f59e0b;
+    --amber: #f59e0b;
     --danger: #ef4444;
-    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-    --sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", system-ui, sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
   }
   * { box-sizing: border-box; }
-  body {
-    margin: 0;
-    background: radial-gradient(1200px 600px at 80% -10%, rgba(16,185,129,0.08), transparent), var(--bg);
-    color: var(--text);
-    font-family: var(--sans);
-    line-height: 1.45;
-  }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font-family: var(--sans); -webkit-font-smoothing: antialiased; }
   header {
-    display: flex; align-items: center; justify-content: space-between; gap: 16px;
-    padding: 14px 22px; border-bottom: 1px solid var(--border);
-    background: rgba(10,12,16,0.88); backdrop-filter: blur(12px);
-    position: sticky; top: 0; z-index: 20;
+    display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+    padding: 12px 20px; border-bottom: 1px solid var(--border);
+    background: rgba(7,9,13,0.94); backdrop-filter: blur(14px);
+    position: sticky; top: 0; z-index: 30;
   }
-  .brand { display: flex; align-items: center; gap: 12px; }
-  .badge {
-    font-family: var(--mono); font-size: 11px; letter-spacing: 0.06em;
-    padding: 3px 8px; border-radius: 6px;
-    background: rgba(16,185,129,0.14); color: var(--accent); border: 1px solid rgba(16,185,129,0.3);
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .logo-mark {
+    width: 28px; height: 28px; border-radius: 7px; display: grid; place-items: center;
+    background: linear-gradient(145deg, #064e3b, #10b981); color: #03150e; font-weight: 800; font-size: 13px; font-family: var(--mono);
   }
-  .badge.amber { background: rgba(245,158,11,0.14); color: var(--accent-2); border-color: rgba(245,158,11,0.3); }
-  .brand h1 { margin: 0; font-size: 16px; font-weight: 650; letter-spacing: -0.01em; }
-  .status-row { display: flex; gap: 10px; align-items: center; font-family: var(--mono); font-size: 12px; color: var(--muted); }
-  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); display: inline-block; margin-right: 6px; }
-  .dot.off { background: var(--accent-2); }
-  nav {
-    display: flex; gap: 6px; padding: 10px 22px; border-bottom: 1px solid var(--border);
-    overflow-x: auto; background: var(--panel);
+  .brand h1 { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: -0.015em; }
+  .pill {
+    font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.05em;
+    padding: 3px 8px; border-radius: 5px; border: 1px solid rgba(16,185,129,0.3);
+    background: rgba(16,185,129,0.10); color: var(--accent);
   }
-  nav button {
+  .pill.amber { border-color: rgba(245,158,11,0.35); background: rgba(245,158,11,0.10); color: var(--amber); }
+  .header-right { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .telemetry { font-family: var(--mono); font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; display: flex; align-items: center; gap: 8px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); display: inline-block; }
+  .dot.off { background: var(--amber); }
+  .lang-bar { display: flex; gap: 3px; background: var(--surface); border: 1px solid var(--border); border-radius: 7px; padding: 2px; }
+  .lang-bar button {
+    background: transparent; border: none; color: var(--muted); font-family: var(--mono); font-size: 11px;
+    padding: 4px 7px; border-radius: 5px; cursor: pointer;
+  }
+  .lang-bar button.active { background: var(--surface-3); color: var(--text); font-weight: 700; }
+
+  nav.tabs {
+    display: flex; gap: 4px; padding: 8px 20px; border-bottom: 1px solid var(--border);
+    background: var(--surface); overflow-x: auto;
+  }
+  nav.tabs button {
     background: transparent; border: 1px solid transparent; color: var(--muted);
-    padding: 7px 13px; border-radius: 8px; cursor: pointer; font-size: 13px; font-weight: 500;
-    transition: all .15s ease; white-space: nowrap;
+    padding: 7px 12px; border-radius: 7px; font-size: 12.5px; font-weight: 550;
+    cursor: pointer; white-space: nowrap; transition: background .12s, color .12s;
   }
-  nav button:hover { color: var(--text); background: rgba(255,255,255,0.04); }
-  nav button.active {
-    color: var(--text); background: var(--panel-2); border-color: rgba(16,185,129,0.35);
+  nav.tabs button:hover { color: var(--text); background: rgba(255,255,255,0.04); }
+  nav.tabs button.active {
+    color: var(--text); background: var(--surface-2); border-color: var(--border-hi);
     box-shadow: inset 0 -2px 0 var(--accent);
   }
-  main { max-width: 1380px; margin: 0 auto; padding: 20px 22px 48px; }
+
+  main { max-width: 1440px; margin: 0 auto; padding: 18px 20px 56px; }
   section.tab { display: none; }
   section.tab.active { display: block; }
-  .grid-2 { display: grid; grid-template-columns: 1.15fr 1fr; gap: 18px; }
-  .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
-  @media (max-width: 920px) { .grid-2, .grid-3 { grid-template-columns: 1fr; } }
+  .grid-2 { display: grid; grid-template-columns: 1.1fr 1fr; gap: 16px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  @media (max-width: 960px) { .grid-2, .grid-3 { grid-template-columns: 1fr; } }
+
   .card {
-    background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 18px;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px;
   }
-  .card h2 { margin: 0 0 12px; font-size: 15px; font-weight: 600; display: flex; justify-content: space-between; align-items: center; }
-  .field { margin-bottom: 11px; }
-  .field label { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin-bottom: 5px; }
+  .card h2 {
+    margin: 0 0 12px; font-size: 14px; font-weight: 650; letter-spacing: -0.01em;
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .field { margin-bottom: 10px; }
+  .field label { display: block; font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin-bottom: 4px; }
   input, select, textarea {
     width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--border);
-    border-radius: 8px; padding: 9px 11px; font-size: 13px; font-family: inherit;
+    border-radius: 7px; padding: 8px 10px; font-size: 12.5px; font-family: inherit;
   }
-  textarea { min-height: 76px; resize: vertical; }
+  input:focus, select:focus, textarea:focus { outline: none; border-color: var(--border-hi); }
+  textarea { min-height: 70px; resize: vertical; }
   .row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
   .btn {
-    background: var(--accent); color: #04130d; border: none; border-radius: 8px;
-    padding: 9px 15px; font-weight: 650; font-size: 13px; cursor: pointer;
+    background: var(--accent); color: #04130c; border: none; border-radius: 7px;
+    padding: 8px 14px; font-weight: 650; font-size: 12.5px; cursor: pointer;
   }
-  .btn.sec { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); }
+  .btn.sec { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); }
+  .btn.amber { background: var(--amber); color: #191003; }
+  .btn.danger { background: var(--danger); color: #fff; }
   .btn:hover { filter: brightness(1.08); }
+
   pre.out {
-    background: #06080b; border: 1px solid var(--border); border-radius: 10px;
-    padding: 14px; font-family: var(--mono); font-size: 12px; color: #d5f5e8;
-    overflow: auto; max-height: 440px; white-space: pre-wrap; word-break: break-word;
+    background: #05070a; border: 1px solid var(--border); border-radius: 8px;
+    padding: 12px; font-family: var(--mono); font-size: 11.5px; color: #ccf2e1;
+    overflow: auto; max-height: 430px; white-space: pre-wrap; word-break: break-word; margin: 0;
   }
-  .look-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; margin-top: 12px; }
+  .look-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(215px, 1fr)); gap: 9px; margin-top: 10px; }
   .look-item {
-    background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; padding: 12px;
-    cursor: pointer; transition: border-color .15s;
+    background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 10px;
+    cursor: pointer; transition: border-color .12s;
   }
-  .look-item:hover { border-color: rgba(16,185,129,0.5); }
-  .look-item .fam { font-size: 10px; text-transform: uppercase; color: var(--accent); letter-spacing: 0.06em; }
-  .look-item .name { font-size: 13px; font-weight: 600; margin: 3px 0; }
-  .look-item .desc { font-size: 11px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .look-item:hover { border-color: var(--border-hi); }
+  .look-item .fam { font-size: 10px; text-transform: uppercase; color: var(--accent); letter-spacing: 0.05em; font-family: var(--mono); }
+  .look-item .name { font-size: 12.5px; font-weight: 650; margin: 3px 0; }
+  .look-item .desc { font-size: 11px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+  .probe-card {
+    background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 12px;
+  }
+  .probe-card .title { font-size: 12.5px; font-weight: 650; display: flex; align-items: center; gap: 6px; }
+  .probe-card .url { font-family: var(--mono); font-size: 11px; color: var(--muted); margin-top: 4px; word-break: break-all; }
+  .probe-card .detail { font-size: 11.5px; color: var(--accent); margin-top: 5px; }
+
+  .media-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px; margin-top: 10px; }
+  .media-item { background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 9px; }
+  .media-item img, .media-item video { width: 100%; height: 130px; object-fit: cover; border-radius: 6px; background: #000; }
+  .media-item .fn { font-family: var(--mono); font-size: 11px; margin: 6px 0; word-break: break-all; }
+
   .split-demo {
-    position: relative; height: 220px; border-radius: 10px; overflow: hidden;
-    border: 1px solid var(--border); user-select: none; margin: 12px 0;
+    position: relative; height: 220px; border-radius: 8px; overflow: hidden;
+    border: 1px solid var(--border); user-select: none; margin: 10px 0; background: #000;
   }
   .split-before, .split-after {
-    position: absolute; inset: 0; display: flex; align-items: flex-end; padding: 14px; font-family: var(--mono); font-size: 12px;
+    position: absolute; inset: 0; display: flex; align-items: flex-end; padding: 12px; font-family: var(--mono); font-size: 11.5px;
   }
-  .split-before {
-    background: repeating-linear-gradient(45deg, #1b1d22, #1b1d22 8px, #23262e 8px, #23262e 16px);
-    color: #9ca3af; filter: blur(0.6px) saturate(0.2);
+  .split-before { background: repeating-linear-gradient(45deg, #161920, #161920 8px, #1e232c 8px, #1e232c 16px); color: #9ca3af; }
+  .split-after { background: linear-gradient(135deg, #064e3b, #0f172a 58%, #78350f); color: #ecfdf5; clip-path: inset(0 0 0 50%); justify-content: flex-end; }
+  .split-bar { position: absolute; top: 0; bottom: 0; left: 50%; width: 2px; background: var(--accent); pointer-events: none; }
+
+  table.matrix { width: 100%; border-collapse: collapse; font-size: 12px; margin: 8px 0; }
+  table.matrix th, table.matrix td { border: 1px solid var(--border); padding: 7px 9px; text-align: left; vertical-align: top; }
+  table.matrix th { background: var(--surface-2); color: var(--muted); font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.05em; }
+  .proposal-card { background: var(--surface-2); border: 1px solid var(--border); border-radius: 9px; padding: 14px; margin-bottom: 12px; }
+
+  .modal-backdrop {
+    position: fixed; inset: 0; background: rgba(0,0,0,0.75); backdrop-filter: blur(6px);
+    display: none; align-items: center; justify-content: center; z-index: 90; padding: 18px;
   }
-  .split-after {
-    background: linear-gradient(135deg, #064e3b, #0f172a 55%, #78350f);
-    color: #ecfdf5; clip-path: inset(0 0 0 50%); justify-content: flex-end;
-  }
-  .split-bar {
-    position: absolute; top: 0; bottom: 0; left: 50%; width: 2px; background: var(--accent);
-    box-shadow: 0 0 12px rgba(16,185,129,0.8); pointer-events: none;
+  .modal-backdrop.open { display: flex; }
+  .modal-box {
+    background: var(--surface); border: 1px solid rgba(245,158,11,0.45); border-radius: 12px;
+    max-width: 560px; width: 100%; padding: 20px; box-shadow: 0 24px 60px rgba(0,0,0,0.7);
   }
 </style>
 </head>
 <body>
 <header>
   <div class="brand">
-    <h1>NALA-CreatorOS-Studio-rs</h1>
-    <span class="badge">100% NATIVE RUST</span>
-    <span class="badge amber">0 PYTHON · 0 NODE</span>
+    <div class="logo-mark">RS</div>
+    <h1>NALA-CreatorOS-Studio</h1>
+    <span class="pill" id="verBadge">v1.1.0</span>
+    <span class="pill amber">100% NATIVE RUST · 0 PYTHON</span>
   </div>
-  <div class="status-row" id="machineBar">
-    <span><span class="dot off"></span>Probing engine…</span>
+  <div class="header-right">
+    <div class="telemetry" id="machineBar"><span class="dot off"></span>Probing…</div>
+    <div class="lang-bar" id="langBar">
+      <button data-lang="de" class="active">DE</button>
+      <button data-lang="en">EN</button>
+      <button data-lang="fr">FR</button>
+      <button data-lang="it">IT</button>
+      <button data-lang="rm">RM</button>
+    </div>
   </div>
 </header>
 
-<nav id="tabs">
-  <button class="active" data-tab="cinema">P1 · Shot-Card &amp; 56 Looks</button>
-  <button data-tab="turbo">P3/P4 · 4-Step Turbo &amp; VRAM</button>
-  <button data-tab="director">P5/P6 · Coverage, Re-Shoot &amp; Ripple</button>
-  <button data-tab="persona">P7 · Persona LoRA &amp; Trainer</button>
-  <button data-tab="workflows">P8 · Workflows &amp; SeedVR2</button>
+<nav class="tabs" id="tabs">
+  <button class="active" data-tab="cinema" data-i18n="tab_cinema">P1 · Shot-Card &amp; 56 Looks</button>
+  <button data-tab="turbo" data-i18n="tab_turbo">P3/P4 · 4-Step Turbo &amp; VRAM</button>
+  <button data-tab="director" data-i18n="tab_director">P5/P6 · Coverage, Re-Shoot &amp; Ripple</button>
+  <button data-tab="persona" data-i18n="tab_persona">P7 · Persona LoRA &amp; Trainer</button>
+  <button data-tab="workflows" data-i18n="tab_workflows">P8 · Upload, Galerie &amp; SeedVR2</button>
+  <button data-tab="nala" data-i18n="tab_nala">NALA-OS &amp; ComfyUI Bridge</button>
+  <button data-tab="dream" data-i18n="tab_dream">Dream / REA / RSI · 2-Klick</button>
 </nav>
 
 <main>
@@ -141,9 +188,9 @@
   <section class="tab active" id="tab-cinema">
     <div class="grid-2">
       <div class="card">
-        <h2>Cinema Shot-Card Director <span class="badge">Direct, Don't Prompt</span></h2>
+        <h2><span data-i18n="h_shotcard">Cinema Shot-Card Director</span> <span class="pill">Direct, Don't Prompt</span></h2>
         <div class="field">
-          <label>Scene Description</label>
+          <label data-i18n="lbl_scene">Szene / Motiv</label>
           <textarea id="scScene">DJ performing on an underground neon club stage with volumetric laser beams and atmospheric haze</textarea>
         </div>
         <div class="row">
@@ -160,22 +207,20 @@
         </div>
         <div class="row">
           <div class="field"><label>Film Stock</label><select id="scFilm"></select></div>
-          <div class="field"><label>Mood / Color Grade</label>
-            <div class="row"><select id="scMood"></select><select id="scGrade"></select></div>
-          </div>
+          <div class="field"><label>Mood / Color Grade</label><div class="row"><select id="scMood"></select><select id="scGrade"></select></div></div>
         </div>
-        <div style="display:flex;gap:8px;margin-top:8px;">
-          <button class="btn" onclick="composeCard()">Compose Director Prompt</button>
-          <button class="btn sec" onclick="runCoverage()">Generate 3-Shot Coverage</button>
+        <div class="actions">
+          <button class="btn" onclick="composeCard()" data-i18n="btn_compose">Regie-Prompt erzeugen</button>
+          <button class="btn sec" onclick="runCoverage()" data-i18n="btn_coverage">3er-Coverage (Wide + ¾ + Close-Up)</button>
         </div>
       </div>
       <div class="card">
-        <h2>Composed Output &amp; 4-Light Sweep</h2>
-        <pre class="out" id="scOut">Click "Compose Director Prompt" to synthesize English cinema instructions.</pre>
+        <h2 data-i18n="h_output">Synthetisierter Regie-Prompt &amp; 4-Licht-Sweep</h2>
+        <pre class="out" id="scOut">—</pre>
       </div>
     </div>
-    <div class="card" style="margin-top:18px;">
-      <h2>56 Curated Studio Looks <input id="lookSearch" placeholder="Filter looks (e.g. noir, manga, film, neon)…" style="max-width:280px;" oninput="renderLooks()" /></h2>
+    <div class="card" style="margin-top:16px;">
+      <h2><span data-i18n="h_looks">56 Kuratierte Studio-Looks</span> <input id="lookSearch" placeholder="Filter (noir, manga, film, neon)…" style="max-width:260px;" oninput="renderLooks()" /></h2>
       <div class="look-grid" id="looksGrid"></div>
     </div>
   </section>
@@ -184,22 +229,22 @@
   <section class="tab" id="tab-turbo">
     <div class="grid-2">
       <div class="card">
-        <h2>4-Step Turbo Recipe + Adaptive VRAM Swapper</h2>
+        <h2 data-i18n="h_turbo">4-Step Turbo-Rezepte + Adaptiver VRAM-Swapper (8–24 GB)</h2>
         <div class="row">
           <div class="field">
-            <label>Turbo Recipe (P3)</label>
+            <label>Turbo-Rezept (P3)</label>
             <select id="tbRecipe">
               <option value="wan22_vace_4step">Wan 2.2 Fun VACE 4-Step lightx2v (440s → 59s)</option>
               <option value="qwen_edit_4step">Qwen-Image-Edit 4-Step Lightning (44s → 7s)</option>
-              <option value="ltx_transition">LTX-2.5 Shot-to-Shot Transition Morph</option>
+              <option value="ltx_transition">LTX-2.5 Shot-zu-Shot Morph Transition</option>
             </select>
           </div>
           <div class="field">
-            <label>Target VRAM Profile (P4)</label>
+            <label>VRAM-Zielprofil (P4)</label>
             <select id="tbVram">
               <option value="24">24 GB+ (Full FP8/BF16)</option>
               <option value="16">16 GB (Balanced)</option>
-              <option value="12">12 GB (Klein 4B / Compact)</option>
+              <option value="12">12 GB (Klein 4B)</option>
               <option value="8" selected>8 GB (GGUF Q4 + 480p Clamp)</option>
             </select>
           </div>
@@ -208,17 +253,20 @@
           <div class="field"><label>Source Image</label><input id="tbSrc" value="hero_frame_01.png" /></div>
           <div class="field"><label>End Image (Transitions)</label><input id="tbEnd" value="hero_frame_02.png" /></div>
         </div>
-        <div class="field"><label>Director Instruction</label><input id="tbPrompt" value="Smooth cinematic push-in under neon club lights, subtle atmospheric haze" /></div>
-        <button class="btn" onclick="buildTurbo()">Build &amp; VRAM-Optimize ComfyUI Graph</button>
+        <div class="field"><label>Prompt</label><input id="tbPrompt" value="Smooth cinematic push-in under neon club lights, subtle atmospheric haze" /></div>
+        <div class="actions">
+          <button class="btn sec" onclick="buildTurbo(false)" data-i18n="btn_preview_graph">Graph &amp; VRAM-Swap prüfen</button>
+          <button class="btn" onclick="buildTurbo(true)" data-i18n="btn_submit_comfy">Live an NALA ComfyUI senden</button>
+        </div>
       </div>
       <div class="card">
-        <h2>Optimized ComfyUI API Graph &amp; VRAM Swaps</h2>
-        <pre class="out" id="tbOut">Select a recipe and target VRAM profile to inspect the exact ComfyUI API graph and automatic GGUF/480p swaps.</pre>
+        <h2>ComfyUI API Graph &amp; Live Job-Queue</h2>
+        <pre class="out" id="tbOut">—</pre>
       </div>
     </div>
   </section>
 
-  <!-- TAB 3: P5/P6 Coverage, Re-Shoot & Ripple -->
+  <!-- TAB 3: P5/P6 Director -->
   <section class="tab" id="tab-director">
     <div class="grid-2">
       <div class="card">
@@ -231,28 +279,28 @@
               <option value="orbit">360° Orbit (-50° → +50°)</option>
               <option value="sweep">Horizontal Sweep (-35° → +35°)</option>
               <option value="crane-down">Crane Down (+35° → 0°)</option>
-              <option value="low-angle">Low Angle (Az +15°, El -15°)</option>
-              <option value="high-angle">High Angle (Az -15°, El +25°)</option>
+              <option value="low-angle">Low Angle (+15°, -15°)</option>
+              <option value="high-angle">High Angle (-15°, +25°)</option>
             </select>
           </div>
         </div>
-        <button class="btn" onclick="buildReshoot()">Build Re-Shoot Graph</button>
-        <hr style="border-color:var(--border);margin:18px 0;" />
-        <h2>P6 · Ripple ("Paint-a-Plate" Video Element Swap)</h2>
+        <button class="btn" onclick="buildReshoot()">Re-Shoot Graph erzeugen</button>
+        <hr style="border-color:var(--border);margin:16px 0;" />
+        <h2>P6 · Ripple (Video-Element-Tausch ohne Flackern)</h2>
         <div class="row">
-          <div class="field"><label>Target Element</label><input id="rpTarget" value="black leather jacket" /></div>
-          <div class="field"><label>Replacement</label><input id="rpRep" value="tactical cyberpunk neon hoodie" /></div>
+          <div class="field"><label>Ziel-Element</label><input id="rpTarget" value="black leather jacket" /></div>
+          <div class="field"><label>Neues Element</label><input id="rpRep" value="tactical neon hoodie" /></div>
         </div>
-        <button class="btn" onclick="buildRipple()">Build Ripple Temporal Swap Graph</button>
+        <button class="btn" onclick="buildRipple()">Ripple Graph erzeugen</button>
       </div>
       <div class="card">
-        <h2>Generated Director Graph</h2>
-        <pre class="out" id="dirOut">Run Re-Shoot or Ripple to inspect the executable ComfyUI API graph.</pre>
+        <h2>Director API-Graph Output</h2>
+        <pre class="out" id="dirOut">—</pre>
       </div>
     </div>
   </section>
 
-  <!-- TAB 4: P7 Persona & Trainer -->
+  <!-- TAB 4: P7 Persona -->
   <section class="tab" id="tab-persona">
     <div class="grid-2">
       <div class="card">
@@ -270,44 +318,204 @@
               <option value="krea">Krea 2 Raw BF16 (2.7s/step)</option>
             </select>
           </div>
-          <div class="field"><label>Training Steps</label><input id="trSteps" type="number" value="1000" /></div>
+          <div class="field"><label>Steps</label><input id="trSteps" type="number" value="1000" /></div>
         </div>
-        <button class="btn" onclick="planTraining()">Generate ai-toolkit YAML Plan</button>
+        <button class="btn" onclick="planTraining()">ai-toolkit YAML &amp; Laufzeit berechnen</button>
       </div>
       <div class="card">
-        <h2>Generated Training Config &amp; Duration Estimate</h2>
-        <pre class="out" id="trOut">Click "Generate ai-toolkit YAML Plan" to inspect the clean-room LoRA training job.</pre>
+        <h2>Training Config &amp; Persona Vault</h2>
+        <pre class="out" id="trOut">—</pre>
       </div>
     </div>
   </section>
 
-  <!-- TAB 5: P8 Workflows & SeedVR2 -->
+  <!-- TAB 5: P8 Upload, Gallery & SeedVR2 -->
   <section class="tab" id="tab-workflows">
     <div class="grid-2">
       <div class="card">
-        <h2>P8 · SeedVR2 HD Restoration &amp; Before/After Slider</h2>
-        <div class="split-demo" id="splitBox">
-          <div class="split-before">BEFORE · Damaged / Low-Res Source</div>
-          <div class="split-after" id="splitAfter">AFTER · SeedVR2 HD + Clean Grade</div>
+        <h2 data-i18n="h_upload">Foto/Video Upload → ComfyUI + SeedVR2 HD Slider</h2>
+        <div class="row">
+          <div class="field"><label>Datei hochladen (Drag &amp; Drop / Auswahl)</label><input type="file" id="upFile" /></div>
+          <div class="field"><label>&nbsp;</label><button class="btn" onclick="uploadFile()" data-i18n="btn_upload">Hochladen &amp; an ComfyUI senden</button></div>
+        </div>
+        <div class="split-demo">
+          <div class="split-before">BEFORE · Source</div>
+          <div class="split-after" id="splitAfter">AFTER · SeedVR2 HD</div>
           <div class="split-bar" id="splitBar"></div>
         </div>
         <input type="range" min="5" max="95" value="50" oninput="moveSplit(this.value)" />
-        <div class="row" style="margin-top:10px;">
-          <div class="field"><label>Media Type</label><select id="svMedia"><option value="photo">Photo</option><option value="video">Video</option></select></div>
+        <div class="row" style="margin-top:8px;">
+          <div class="field"><label>Media</label><select id="svMedia"><option value="photo">Photo</option><option value="video">Video</option></select></div>
           <div class="field"><label>Source Filename</label><input id="svSrc" value="archive_scan.png" /></div>
         </div>
-        <button class="btn" onclick="planRestore()">Build SeedVR2 Restore Pipeline</button>
+        <button class="btn sec" onclick="planRestore()">SeedVR2 Pipeline planen</button>
       </div>
       <div class="card">
-        <h2>"Nothing is a Black Box" · Bundled Workflows (<span id="wfCount">0</span>)</h2>
-        <pre class="out" id="wfOut">Loading workflows…</pre>
+        <h2>Bundled Workflows (<span id="wfCount">0</span>) &amp; Upload Log</h2>
+        <pre class="out" id="wfOut">Loading…</pre>
       </div>
+    </div>
+    <div class="card" style="margin-top:16px;">
+      <h2><span data-i18n="h_gallery">Lokale Medien-Galerie &amp; 1-Klick-Übergabe an NALA-CineSync-Studio</span> <button class="btn sec" onclick="loadMedia()">↻ Refresh</button></h2>
+      <div class="media-grid" id="mediaGrid"></div>
+    </div>
+  </section>
+
+  <!-- TAB 6: NALA-OS Bridge -->
+  <section class="tab" id="tab-nala">
+    <div class="grid-2">
+      <div class="card">
+        <h2 data-i18n="h_nala_cfg">NALA-OS &amp; ComfyUI Endpunkt-Konfiguration (0600 lokal, 0% PII im Code)</h2>
+        <div class="field"><label>ComfyUI Primary URL (Cluster / SwitchYard / Lokal)</label><input id="cfgComfy" placeholder="http://127.0.0.1:8188" /></div>
+        <div class="field"><label>NALA Omni-Router / SwitchYard URL (Optional)</label><input id="cfgOmni" placeholder="http://127.0.0.1:4000/v1" /></div>
+        <div class="field"><label>Local Ollama GPU URL (für Dream Triple-Council)</label><input id="cfgOllama" placeholder="http://127.0.0.1:11434" /></div>
+        <div class="field"><label>NALA-CineSync-Studio Bridge URL</label><input id="cfgCine" placeholder="http://127.0.0.1:18790" /></div>
+        <div class="actions">
+          <button class="btn" onclick="saveNalaConfig()" data-i18n="btn_save_cfg">Speichern &amp; Live testen</button>
+          <button class="btn sec" onclick="loadNalaStatus()">↻ Live-Probe</button>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Live NALA-Ökosystem Status &amp; AppRegistry v1</h2>
+        <div class="grid-3" id="probesGrid" style="grid-template-columns:1fr;gap:8px;margin-bottom:10px;"></div>
+        <pre class="out" id="nalaOut" style="max-height:200px;">—</pre>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 7: Dream / REA / RSI · 2-Click & Multi-IDE Prompt Studio -->
+  <section class="tab" id="tab-dream">
+    <div class="card" style="margin-bottom:16px;">
+      <h2>
+        <span data-i18n="h_dream">🌙 NALA Dream / Software-Perlen / REA / RSI Evolutions-Cockpit</span>
+        <span class="pill">Grand NALAtheON · Grand NEOP · Grand TheGremium · 3–7 Runden</span>
+      </h2>
+      <div id="dreamList"></div>
+    </div>
+    <div class="card">
+      <h2><span data-i18n="h_ide">1-Klick Multi-IDE Prompt-Ausgabe (Codex · Antigravity · ZCode · OpenCode)</span> <button class="btn sec" onclick="copyIdePrompt()" data-i18n="btn_copy">📋 Kopieren</button></h2>
+      <pre class="out" id="ideOut">Wähle bei einem Vorschlag oben einen IDE-Button oder starte den lokalen Triple-Council.</pre>
     </div>
   </section>
 </main>
 
+<!-- 2-Click Confirmation Modal -->
+<div class="modal-backdrop" id="confirmModal">
+  <div class="modal-box">
+    <h2 style="margin:0 0 8px;color:var(--amber);" id="modalQuestion">Wollen Sie wirklich?</h2>
+    <p id="modalBody" style="font-size:13px;color:var(--muted);margin:0 0 12px;"></p>
+    <pre class="out" id="modalDelta" style="max-height:180px;margin-bottom:14px;"></pre>
+    <div class="actions" style="justify-content:flex-end;">
+      <button class="btn sec" onclick="confirmTwoClick('cancel')" data-i18n="btn_cancel">Abbrechen</button>
+      <button class="btn amber" onclick="confirmTwoClick('execute')" data-i18n="btn_execute">✅ AUSFÜHREN</button>
+    </div>
+  </div>
+</div>
+
 <script>
+const I18N = {
+  de: {
+    tab_cinema: 'P1 · Shot-Card & 56 Looks', tab_turbo: 'P3/P4 · 4-Step Turbo & VRAM',
+    tab_director: 'P5/P6 · Coverage, Re-Shoot & Ripple', tab_persona: 'P7 · Persona LoRA & Trainer',
+    tab_workflows: 'P8 · Upload, Galerie & SeedVR2', tab_nala: 'NALA-OS & ComfyUI Bridge',
+    tab_dream: 'Dream / REA / RSI · 2-Klick', h_shotcard: 'Cinema Shot-Card Director',
+    lbl_scene: 'Szene / Motiv', btn_compose: 'Regie-Prompt erzeugen', btn_coverage: '3er-Coverage (Wide + ¾ + Close-Up)',
+    h_output: 'Synthetisierter Regie-Prompt & 4-Licht-Sweep', h_looks: '56 Kuratierte Studio-Looks',
+    h_turbo: '4-Step Turbo-Rezepte + Adaptiver VRAM-Swapper (8–24 GB)',
+    btn_preview_graph: 'Graph & VRAM-Swap prüfen', btn_submit_comfy: 'Live an NALA ComfyUI senden',
+    h_upload: 'Foto/Video Upload → ComfyUI + SeedVR2 HD Slider', btn_upload: 'Hochladen & an ComfyUI senden',
+    h_gallery: 'Lokale Medien-Galerie & 1-Klick-Übergabe an NALA-CineSync-Studio',
+    h_nala_cfg: 'NALA-OS & ComfyUI Endpunkt-Konfiguration (0600 lokal, 0% PII im Code)', btn_save_cfg: 'Speichern & Live testen',
+    h_dream: '🌙 NALA Dream / Software-Perlen / REA / RSI Evolutions-Cockpit',
+    h_ide: '1-Klick Multi-IDE Prompt-Ausgabe (Codex · Antigravity · ZCode · OpenCode)', btn_copy: '📋 Kopieren',
+    btn_install_1: '🚀 1. Klick: Installieren / Umsetzen', q_sure: 'Wollen Sie wirklich?',
+    btn_cancel: 'Abbrechen', btn_execute: '✅ AUSFÜHREN', btn_send_cs: '🎬 An CineSync senden'
+  },
+  en: {
+    tab_cinema: 'P1 · Shot-Card & 56 Looks', tab_turbo: 'P3/P4 · 4-Step Turbo & VRAM',
+    tab_director: 'P5/P6 · Coverage, Re-Shoot & Ripple', tab_persona: 'P7 · Persona LoRA & Trainer',
+    tab_workflows: 'P8 · Upload, Gallery & SeedVR2', tab_nala: 'NALA-OS & ComfyUI Bridge',
+    tab_dream: 'Dream / REA / RSI · 2-Click', h_shotcard: 'Cinema Shot-Card Director',
+    lbl_scene: 'Scene / Subject', btn_compose: 'Compose Director Prompt', btn_coverage: '3-Shot Coverage (Wide + ¾ + Close-Up)',
+    h_output: 'Synthesized Director Prompt & 4-Light Sweep', h_looks: '56 Curated Studio Looks',
+    h_turbo: '4-Step Turbo Recipes + Adaptive VRAM Swapper (8–24 GB)',
+    btn_preview_graph: 'Inspect Graph & VRAM Swaps', btn_submit_comfy: 'Submit Live to NALA ComfyUI',
+    h_upload: 'Photo/Video Upload → ComfyUI + SeedVR2 HD Slider', btn_upload: 'Upload & Send to ComfyUI',
+    h_gallery: 'Local Media Gallery & 1-Click Send to NALA-CineSync-Studio',
+    h_nala_cfg: 'NALA-OS & ComfyUI Endpoint Configuration (0600 local, 0% PII)', btn_save_cfg: 'Save & Probe Live',
+    h_dream: '🌙 NALA Dream / Software-Pearls / REA / RSI Evolution Cockpit',
+    h_ide: '1-Click Multi-IDE Prompt Output (Codex · Antigravity · ZCode · OpenCode)', btn_copy: '📋 Copy',
+    btn_install_1: '🚀 1st Click: Install / Apply', q_sure: 'Are you sure?',
+    btn_cancel: 'Cancel', btn_execute: '✅ EXECUTE', btn_send_cs: '🎬 Send to CineSync'
+  },
+  fr: {
+    tab_cinema: 'P1 · Fiche Cinéma & 56 Looks', tab_turbo: 'P3/P4 · Turbo 4-Step & VRAM',
+    tab_director: 'P5/P6 · Couverture, Re-Shoot & Ripple', tab_persona: 'P7 · Persona LoRA & Entraîneur',
+    tab_workflows: 'P8 · Import, Galerie & SeedVR2', tab_nala: 'Pont NALA-OS & ComfyUI',
+    tab_dream: 'Dream / REA / RSI · 2-Clics', h_shotcard: 'Directeur Fiche Cinéma',
+    lbl_scene: 'Scène / Sujet', btn_compose: 'Composer le prompt', btn_coverage: 'Couverture 3 plans',
+    h_output: 'Prompt synthétisé & Balayage 4 lumières', h_looks: '56 Looks Studio',
+    h_turbo: 'Recettes Turbo 4-Step + Profil VRAM (8–24 Go)',
+    btn_preview_graph: 'Vérifier graphe & VRAM', btn_submit_comfy: 'Envoyer vers ComfyUI',
+    h_upload: 'Import Photo/Vidéo → ComfyUI + SeedVR2 HD', btn_upload: 'Importer vers ComfyUI',
+    h_gallery: 'Galerie locale & Envoi 1-clic vers CineSync',
+    h_nala_cfg: 'Configuration NALA-OS & ComfyUI (0600 local)', btn_save_cfg: 'Enregistrer & Tester',
+    h_dream: '🌙 Cockpit d’évolution Dream / REA / RSI',
+    h_ide: 'Générateur de Prompt Multi-IDE (Codex · Antigravity · ZCode · OpenCode)', btn_copy: '📋 Copier',
+    btn_install_1: '🚀 1er Clic : Installer / Appliquer', q_sure: 'Voulez-vous vraiment ?',
+    btn_cancel: 'Annuler', btn_execute: '✅ EXÉCUTER', btn_send_cs: '🎬 Envoyer à CineSync'
+  },
+  it: {
+    tab_cinema: 'P1 · Shot-Card & 56 Look', tab_turbo: 'P3/P4 · Turbo 4-Step & VRAM',
+    tab_director: 'P5/P6 · Copertura, Re-Shoot & Ripple', tab_persona: 'P7 · Persona LoRA & Trainer',
+    tab_workflows: 'P8 · Carica, Galleria & SeedVR2', tab_nala: 'Bridge NALA-OS & ComfyUI',
+    tab_dream: 'Dream / REA / RSI · 2-Click', h_shotcard: 'Regista Cinema Shot-Card',
+    lbl_scene: 'Scena / Soggetto', btn_compose: 'Componi Prompt', btn_coverage: 'Copertura 3 Inquadrature',
+    h_output: 'Prompt Sintetizzato & 4 Luci', h_looks: '56 Look Studio Curati',
+    h_turbo: 'Ricette Turbo 4-Step + Swapper VRAM (8–24 GB)',
+    btn_preview_graph: 'Ispeziona Grafo & VRAM', btn_submit_comfy: 'Invia a NALA ComfyUI',
+    h_upload: 'Carica Foto/Video → ComfyUI + SeedVR2 HD', btn_upload: 'Carica su ComfyUI',
+    h_gallery: 'Galleria Locale & Invio 1-Click a CineSync',
+    h_nala_cfg: 'Configurazione NALA-OS & ComfyUI (0600 locale)', btn_save_cfg: 'Salva e Testa',
+    h_dream: '🌙 Cockpit Evoluzione Dream / REA / RSI',
+    h_ide: 'Prompt Multi-IDE (Codex · Antigravity · ZCode · OpenCode)', btn_copy: '📋 Copia',
+    btn_install_1: '🚀 1° Click: Installa / Applica', q_sure: 'Sei sicuro?',
+    btn_cancel: 'Annulla', btn_execute: '✅ ESEGUI', btn_send_cs: '🎬 Invia a CineSync'
+  },
+  rm: {
+    tab_cinema: 'P1 · Shot-Card & 56 Looks', tab_turbo: 'P3/P4 · Turbo 4-Step & VRAM',
+    tab_director: 'P5/P6 · Coverage, Re-Shoot & Ripple', tab_persona: 'P7 · Persona LoRA & Trainer',
+    tab_workflows: 'P8 · Upload, Galaria & SeedVR2', tab_nala: 'Punt NALA-OS & ComfyUI',
+    tab_dream: 'Dream / REA / RSI · 2-Clics', h_shotcard: 'Directur Cinema Shot-Card',
+    lbl_scene: 'Scena / Motiv', btn_compose: 'Cumpigliar Prompt', btn_coverage: 'Coverage da 3 maletgs',
+    h_output: 'Prompt & 4 glischs', h_looks: '56 Looks da Studio',
+    h_turbo: 'Rezepts Turbo 4-Step + Swapper VRAM (8–24 GB)',
+    btn_preview_graph: 'Controllar Graf & VRAM', btn_submit_comfy: 'Trametter a ComfyUI',
+    h_upload: 'Upload Foto/Video → ComfyUI + SeedVR2 HD', btn_upload: 'Chargiar a ComfyUI',
+    h_gallery: 'Galaria locala & Trametter a CineSync',
+    h_nala_cfg: 'Configuraziun NALA-OS & ComfyUI (0600 local)', btn_save_cfg: 'Memorisar & Testar',
+    h_dream: '🌙 Cockpit Dream / REA / RSI',
+    h_ide: 'Prompt Multi-IDE (Codex · Antigravity · ZCode · OpenCode)', btn_copy: '📋 Copiar',
+    btn_install_1: '🚀 1. Clic: Installar / Exequir', q_sure: 'Vuls ti propi?',
+    btn_cancel: 'Interrumper', btn_execute: '✅ EXEQUIR', btn_send_cs: '🎬 Trametter a CineSync'
+  }
+};
+
+let LANG = localStorage.getItem('nala_cos_lang') || 'de';
 let LOOKS = [];
+let ARMED = { id: null, token: null };
+
+function t(k) { return (I18N[LANG] && I18N[LANG][k]) || I18N.de[k] || k; }
+function applyLang(lang) {
+  LANG = I18N[lang] ? lang : 'de';
+  localStorage.setItem('nala_cos_lang', LANG);
+  document.documentElement.lang = LANG;
+  document.querySelectorAll('#langBar button').forEach(b => b.classList.toggle('active', b.dataset.lang === LANG));
+  document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = t(el.dataset.i18n); });
+  loadDreamProposals();
+}
+document.querySelectorAll('#langBar button').forEach(b => b.addEventListener('click', () => applyLang(b.dataset.lang)));
+
 document.querySelectorAll('#tabs button').forEach(btn => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('#tabs button').forEach(b => b.classList.remove('active'));
@@ -334,9 +542,9 @@ async function init() {
     fetch('/api/looks').then(r => r.json()),
     fetch('/api/workflows').then(r => r.json()),
   ]);
-  const bar = document.getElementById('machineBar');
+  document.getElementById('verBadge').textContent = 'v' + health.version + ' · ' + health.os + '/' + health.arch;
   const dot = machine.reachable ? 'dot' : 'dot off';
-  bar.innerHTML = `<span><span class="${dot}"></span>ComfyUI: ${machine.reachable ? 'ONLINE' : 'STANDBY'} · VRAM Profile: ${machine.vram_profile_gb} GB · v${health.version}</span>`;
+  document.getElementById('machineBar').innerHTML = `<span class="${dot}"></span>ComfyUI: ${machine.reachable ? 'ONLINE' : 'STANDBY'} · VRAM: ${machine.vram_profile_gb} GB · MCP: ${health.mcp_tools} Tools`;
 
   fillSelect('scBody', cat.camera_bodies, 'cine-num');
   fillSelect('scOptic', cat.lens_optics, 'anamorphique');
@@ -352,6 +560,9 @@ async function init() {
   renderLooks();
   document.getElementById('wfCount').textContent = wfs.count || 0;
   document.getElementById('wfOut').textContent = JSON.stringify(wfs.workflows || [], null, 2);
+  applyLang(LANG);
+  loadNalaStatus();
+  loadMedia();
 }
 
 function renderLooks() {
@@ -364,7 +575,6 @@ function renderLooks() {
       <div class="desc">${l.consigne}</div>
     </div>`).join('');
 }
-
 function selectLook(id) {
   const l = LOOKS.find(x => x.id === id);
   if (l) document.getElementById('scOut').textContent = JSON.stringify(l, null, 2);
@@ -390,65 +600,154 @@ async function composeCard() {
   const r = await fetch('/api/cinema/compose', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(currentCard()) }).then(x => x.json());
   document.getElementById('scOut').textContent = JSON.stringify(r, null, 2);
 }
-
 async function runCoverage() {
   const r = await fetch('/api/director/coverage', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(currentCard()) }).then(x => x.json());
   document.getElementById('scOut').textContent = JSON.stringify(r, null, 2);
 }
-
-async function buildTurbo() {
+async function buildTurbo(submit) {
   const payload = {
     recipe: document.getElementById('tbRecipe').value,
     source_image: document.getElementById('tbSrc').value,
     end_image: document.getElementById('tbEnd').value,
     prompt: document.getElementById('tbPrompt').value,
     vram_profile_gb: Number(document.getElementById('tbVram').value),
-    seed: 42
+    seed: 42, submit
   };
   const r = await fetch('/api/turbo/build', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload) }).then(x => x.json());
   document.getElementById('tbOut').textContent = JSON.stringify(r, null, 2);
 }
-
 async function buildReshoot() {
-  const payload = { source_video: document.getElementById('rsSrc').value, preset: document.getElementById('rsPreset').value };
-  const r = await fetch('/api/director/reshoot', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload) }).then(x => x.json());
+  const r = await fetch('/api/director/reshoot', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ source_video: document.getElementById('rsSrc').value, preset: document.getElementById('rsPreset').value }) }).then(x => x.json());
   document.getElementById('dirOut').textContent = JSON.stringify(r, null, 2);
 }
-
 async function buildRipple() {
-  const payload = {
-    source_video: document.getElementById('rsSrc').value,
-    target: document.getElementById('rpTarget').value,
-    replacement: document.getElementById('rpRep').value
-  };
-  const r = await fetch('/api/director/ripple', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload) }).then(x => x.json());
+  const r = await fetch('/api/director/ripple', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ source_video: document.getElementById('rsSrc').value, target: document.getElementById('rpTarget').value, replacement: document.getElementById('rpRep').value }) }).then(x => x.json());
   document.getElementById('dirOut').textContent = JSON.stringify(r, null, 2);
 }
-
 async function planTraining() {
   const payload = {
-    job_id: document.getElementById('trId').value,
-    trigger_word: document.getElementById('trTrig').value,
-    engine: document.getElementById('trEngine').value,
-    steps: Number(document.getElementById('trSteps').value)
+    job_id: document.getElementById('trId').value, trigger_word: document.getElementById('trTrig').value,
+    engine: document.getElementById('trEngine').value, steps: Number(document.getElementById('trSteps').value)
   };
   const r = await fetch('/api/training/plan', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload) }).then(x => x.json());
-  document.getElementById('trOut').textContent = r.config_yaml ? `${r.config_yaml}\n# Estimated: ${Math.round(r.estimated_seconds / 60)} min` : JSON.stringify(r, null, 2);
+  document.getElementById('trOut').textContent = r.config_yaml ? `${r.config_yaml}\n# Est.: ${Math.round(r.estimated_seconds / 60)} min` : JSON.stringify(r, null, 2);
 }
-
-async function planRestore() {
-  const payload = {
-    media: document.getElementById('svMedia').value,
-    source: document.getElementById('svSrc').value,
-    clean: true, colorize: true, hd_upscale: true, target_resolution: 1440
-  };
-  const r = await fetch('/api/restore/plan', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload) }).then(x => x.json());
+async function uploadFile() {
+  const f = document.getElementById('upFile').files[0];
+  if (!f) return;
+  const buf = await f.arrayBuffer();
+  const r = await fetch('/api/upload?filename=' + encodeURIComponent(f.name), { method: 'POST', body: buf }).then(x => x.json());
+  document.getElementById('wfOut').textContent = JSON.stringify(r, null, 2);
+  if (r.comfy_name) {
+    document.getElementById('tbSrc').value = r.comfy_name;
+    document.getElementById('svSrc').value = r.comfy_name;
+  }
+  loadMedia();
+}
+async function loadMedia() {
+  const r = await fetch('/api/media').then(x => x.json());
+  const list = r.media || [];
+  document.getElementById('mediaGrid').innerHTML = list.length ? list.map(m => `
+    <div class="media-item">
+      ${m.kind === 'video' ? `<video src="${m.url}" controls muted></video>` : `<img src="${m.url}" alt="${m.filename}" />`}
+      <div class="fn">${m.filename}</div>
+      <button class="btn sec" style="width:100%;" onclick="sendToCineSync('${m.filename}')">${t('btn_send_cs')}</button>
+    </div>`).join('') : '<div style="color:var(--muted);font-size:12px;">Noch keine Medien hochgeladen oder gerendert.</div>';
+}
+async function sendToCineSync(filename) {
+  const r = await fetch('/api/nala/send-to-cinesync', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ filename }) }).then(x => x.json());
   document.getElementById('wfOut').textContent = JSON.stringify(r, null, 2);
 }
-
+async function planRestore() {
+  const r = await fetch('/api/restore/plan', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ media: document.getElementById('svMedia').value, source: document.getElementById('svSrc').value, clean: true, colorize: true, hd_upscale: true, target_resolution: 1440 }) }).then(x => x.json());
+  document.getElementById('wfOut').textContent = JSON.stringify(r, null, 2);
+}
 function moveSplit(val) {
   document.getElementById('splitAfter').style.clipPath = `inset(0 0 0 ${val}%)`;
   document.getElementById('splitBar').style.left = `${val}%`;
+}
+
+async function loadNalaStatus() {
+  const st = await fetch('/api/nala/status').then(r => r.json());
+  document.getElementById('cfgComfy').value = st.endpoints.comfy_url || '';
+  document.getElementById('cfgOmni').value = st.endpoints.omni_url || '';
+  document.getElementById('cfgOllama').value = st.endpoints.ollama_url || '';
+  document.getElementById('cfgCine').value = st.endpoints.cinesync_url || '';
+  document.getElementById('probesGrid').innerHTML = (st.probes || []).map(p => `
+    <div class="probe-card">
+      <div class="title"><span class="dot ${p.online ? '' : 'off'}"></span>${p.label}</div>
+      <div class="url">${p.url}</div>
+      <div class="detail">${p.detail}</div>
+    </div>`).join('');
+  document.getElementById('nalaOut').textContent = JSON.stringify({ config_file: st.config_file, registry_file: st.registry_file, registry_written: st.registry_written, source: st.endpoints.config_source }, null, 2);
+}
+async function saveNalaConfig() {
+  const payload = {
+    comfy_url: document.getElementById('cfgComfy').value,
+    omni_url: document.getElementById('cfgOmni').value,
+    ollama_url: document.getElementById('cfgOllama').value,
+    cinesync_url: document.getElementById('cfgCine').value
+  };
+  const r = await fetch('/api/nala/config', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload) }).then(x => x.json());
+  document.getElementById('nalaOut').textContent = JSON.stringify(r, null, 2);
+  loadNalaStatus();
+}
+
+async function loadDreamProposals() {
+  const r = await fetch('/api/dream/proposals').then(x => x.json());
+  const list = r.proposals || [];
+  document.getElementById('dreamList').innerHTML = list.map(p => `
+    <div class="proposal-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+        <strong>${p.id} · ${p.title}</strong>
+        <span class="pill">${p.source_engine} · Score ${p.council_score}/10 · Δ ${p.convergence_delta_pct}% · ${p.status}</span>
+      </div>
+      <p style="font-size:12.5px;color:var(--muted);margin:6px 0 10px;">${p.summary}</p>
+      <table class="matrix">
+        <thead><tr><th>Δ Performance</th><th>Δ Features</th><th>Δ Sicherheit</th><th>NCSP Risiko</th></tr></thead>
+        <tbody><tr>
+          <td>${p.delta_matrix.performance}</td>
+          <td>${p.delta_matrix.features}</td>
+          <td>${p.delta_matrix.security}</td>
+          <td>${p.ncsp_risk_class}</td>
+        </tr></tbody>
+      </table>
+      <div class="actions">
+        <button class="btn amber" onclick="armTwoClick('${p.id}')">${t('btn_install_1')}</button>
+        <button class="btn sec" onclick="runCouncil('${p.id}')">🏛️ Local-GPU Council (5 Runden)</button>
+        <button class="btn sec" onclick="compileIde('${p.id}','codex')">Prompt: Codex</button>
+        <button class="btn sec" onclick="compileIde('${p.id}','antigravity')">Prompt: Antigravity</button>
+        <button class="btn sec" onclick="compileIde('${p.id}','zcode')">Prompt: ZCode</button>
+        <button class="btn sec" onclick="compileIde('${p.id}','opencode')">Prompt: OpenCode</button>
+      </div>
+    </div>`).join('');
+}
+
+async function armTwoClick(pid) {
+  const r = await fetch('/api/dream/apply', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ proposal_id: pid, stage: 'arm' }) }).then(x => x.json());
+  ARMED = { id: pid, token: r.confirm_token };
+  document.getElementById('modalQuestion').textContent = t('q_sure');
+  document.getElementById('modalBody').textContent = `${r.proposal_id} — ${r.title} (${r.ncsp_risk_class})`;
+  document.getElementById('modalDelta').textContent = JSON.stringify(r.delta_matrix, null, 2);
+  document.getElementById('confirmModal').classList.add('open');
+}
+async function confirmTwoClick(stage) {
+  const r = await fetch('/api/dream/apply', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ proposal_id: ARMED.id, stage, confirm_token: ARMED.token }) }).then(x => x.json());
+  document.getElementById('confirmModal').classList.remove('open');
+  document.getElementById('ideOut').textContent = JSON.stringify(r, null, 2);
+  loadDreamProposals();
+}
+async function runCouncil(pid) {
+  document.getElementById('ideOut').textContent = 'Running Local-GPU Triple-Council (0 Cloud tokens)…';
+  const r = await fetch('/api/dream/council-run', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ proposal_id: pid, rounds: 5 }) }).then(x => x.json());
+  document.getElementById('ideOut').textContent = JSON.stringify(r, null, 2);
+}
+async function compileIde(pid, ide) {
+  const r = await fetch('/api/dream/compile-prompt', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ proposal_id: pid, ide }) }).then(x => x.json());
+  document.getElementById('ideOut').textContent = r.prompt || JSON.stringify(r, null, 2);
+}
+function copyIdePrompt() {
+  navigator.clipboard?.writeText(document.getElementById('ideOut').textContent || '');
 }
 
 init();

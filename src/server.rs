@@ -1,14 +1,18 @@
 //! Multi-threaded Native Rust HTTP/1.1 Studio Server (`std::net::TcpListener`).
 //!
-//! Serves both the embedded zero-build Studio Cockpit (`ui/index.html`) and the full
-//! REST + JSON-RPC 2.0 MCP API (`/api/*`) with `sHeriFF` `SEC-04` 10 MiB cap and `SEC-05` headers.
+//! Serves the embedded 5-Language AAA Studio Cockpit (`ui/index.html`), Live Media Gallery,
+//! NALA-OS Auto-Bridge, ComfyUI Job Queue, 2-Click Dream/REA/RSI Studio & 22-Tool MCP API
+//! with `sHeriFF` `SEC-04` 10 MiB body cap and `SEC-05` security headers.
 
 use crate::cinema::{self, ShotCard};
 use crate::clip_qa;
 use crate::comfy;
 use crate::director;
+use crate::dream_rsi;
+use crate::jobs;
 use crate::mcp::{self, McpContext};
-use crate::persona::{self, Persona, PersonaVault};
+use crate::nala_bridge;
+use crate::persona::{LoraArch, Persona, PersonaVault};
 use crate::security;
 use crate::turbo;
 use crate::vram;
@@ -16,6 +20,7 @@ use crate::workflows;
 use crate::VERSION;
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
@@ -28,6 +33,7 @@ struct HttpRequest {
     method: String,
     path: String,
     query: HashMap<String, String>,
+    headers: HashMap<String, String>,
     body: Vec<u8>,
 }
 
@@ -125,6 +131,7 @@ fn read_request(stream: &mut TcpStream) -> Result<Option<HttpRequest>, u16> {
     let path = url_decode(raw_path);
     let query = parse_query(raw_query);
 
+    let mut headers = HashMap::new();
     let mut content_len: usize = 0;
     loop {
         let mut line = String::new();
@@ -133,9 +140,12 @@ fn read_request(stream: &mut TcpStream) -> Result<Option<HttpRequest>, u16> {
             break;
         }
         if let Some((k, v)) = line.split_once(':') {
-            if k.trim().eq_ignore_ascii_case("content-length") {
-                content_len = v.trim().parse().unwrap_or(0);
+            let key = k.trim().to_ascii_lowercase();
+            let val = v.trim().to_string();
+            if key == "content-length" {
+                content_len = val.parse().unwrap_or(0);
             }
+            headers.insert(key, val);
         }
     }
     if content_len > security::MAX_BODY_BYTES {
@@ -149,12 +159,25 @@ fn read_request(stream: &mut TcpStream) -> Result<Option<HttpRequest>, u16> {
         method,
         path,
         query,
+        headers,
         body,
     }))
 }
 
 fn parse_body_json(req: &HttpRequest) -> Value {
     serde_json::from_slice(&req.body).unwrap_or_else(|_| json!({}))
+}
+
+fn serve_safe_file(stream: &mut TcpStream, dir: &Path, filename: &str) {
+    let Ok(safe) = security::sanitize_filename(filename) else {
+        send_json(stream, 403, &json!({ "error": "SEC-03 invalid filename" }));
+        return;
+    };
+    let target = dir.join(&safe);
+    match fs::read(&target) {
+        Ok(bytes) => send_response(stream, 200, jobs::mime_for_file(&target), &bytes),
+        Err(_) => send_json(stream, 404, &json!({ "error": "File not found" })),
+    }
 }
 
 fn handle_client(mut stream: TcpStream, ctx: Arc<McpContext>) {
@@ -181,16 +204,112 @@ fn handle_client(mut stream: TcpStream, ctx: Arc<McpContext>) {
                     "engine": "NALA-CreatorOS-Studio-rs",
                     "version": VERSION,
                     "ssot_ok": crate::version_ssot_ok(),
+                    "os": std::env::consts::OS,
+                    "arch": std::env::consts::ARCH,
                     "zero_python": true,
                     "zero_node": true,
                     "looks": cinema::studio_looks().len(),
                     "workflows": workflows::list_workflows(&ctx.workflows_dir).len(),
+                    "mcp_tools": mcp::tools_list().as_array().map(|a| a.len()).unwrap_or(0),
                 }),
             );
         }
         ("GET", ["api", "machine"]) => {
-            let st = comfy::probe_machine(&ctx.comfy_url);
+            let st = comfy::probe_machine(&ctx.active_comfy_url());
             send_json(&mut stream, 200, &serde_json::to_value(st).unwrap_or(Value::Null));
+        }
+        ("GET", ["api", "nala", "status"]) => {
+            let st = nala_bridge::probe_nala_ecosystem(ctx.port);
+            send_json(&mut stream, 200, &serde_json::to_value(st).unwrap_or(Value::Null));
+        }
+        ("POST", ["api", "nala", "config"]) => {
+            let b = parse_body_json(&req);
+            let comfy = b["comfy_url"].as_str().unwrap_or("http://127.0.0.1:8188");
+            match nala_bridge::save_config_env(
+                comfy,
+                b["omni_url"].as_str(),
+                b["ollama_url"].as_str(),
+                b["cinesync_url"].as_str(),
+            ) {
+                Ok(p) => {
+                    let st = nala_bridge::probe_nala_ecosystem(ctx.port);
+                    send_json(&mut stream, 200, &json!({ "ok": true, "saved_to": p.display().to_string(), "status": st }));
+                }
+                Err(e) => send_json(&mut stream, 400, &json!({ "error": e })),
+            }
+        }
+        ("POST", ["api", "nala", "send-to-cinesync"]) => {
+            let b = parse_body_json(&req);
+            let target = if let Some(fname) = b["filename"].as_str() {
+                match security::sanitize_filename(fname) {
+                    Ok(safe) => {
+                        let p1 = ctx.jobs.media_dir().join(&safe);
+                        if p1.exists() { p1 } else { ctx.jobs.uploads_dir().join(&safe) }
+                    }
+                    Err(e) => {
+                        send_json(&mut stream, 403, &json!({ "error": e }));
+                        return;
+                    }
+                }
+            } else if let Some(raw) = b["path"].as_str() {
+                Path::new(raw).to_path_buf()
+            } else {
+                send_json(&mut stream, 400, &json!({ "error": "Provide 'filename' or 'path'" }));
+                return;
+            };
+            match nala_bridge::send_media_to_cinesync(&target) {
+                Ok(v) => send_json(&mut stream, 200, &v),
+                Err(e) => send_json(&mut stream, 400, &json!({ "error": e })),
+            }
+        }
+        ("POST", ["api", "upload"]) => {
+            let fname = req
+                .query
+                .get("filename")
+                .cloned()
+                .or_else(|| req.headers.get("x-filename").cloned())
+                .unwrap_or_else(|| "upload.png".into());
+            if req.body.is_empty() {
+                send_json(&mut stream, 400, &json!({ "error": "Empty upload body" }));
+                return;
+            }
+            let comfy_url = ctx.active_comfy_url();
+            match ctx.jobs.save_and_upload(&fname, &req.body, Some(&comfy_url)) {
+                Ok(v) => send_json(&mut stream, 200, &v),
+                Err(e) => send_json(&mut stream, 400, &json!({ "error": e })),
+            }
+        }
+        ("GET", ["api", "media"]) => {
+            send_json(&mut stream, 200, &json!({ "media": ctx.jobs.list_media() }));
+        }
+        ("GET", ["api", "media", fname]) => {
+            serve_safe_file(&mut stream, &ctx.jobs.media_dir(), fname);
+        }
+        ("GET", ["api", "uploads", fname]) => {
+            serve_safe_file(&mut stream, &ctx.jobs.uploads_dir(), fname);
+        }
+        ("GET", ["api", "jobs"]) => {
+            send_json(&mut stream, 200, &json!({ "jobs": ctx.jobs.list_jobs() }));
+        }
+        ("POST", ["api", "jobs", "submit"]) => {
+            let b = parse_body_json(&req);
+            let label = b["label"].as_str().unwrap_or("Custom ComfyUI Graph");
+            let graph = match b.get("graph") {
+                Some(g) if g.is_object() => g.clone(),
+                _ => {
+                    send_json(&mut stream, 400, &json!({ "error": "Missing ComfyUI API 'graph' object" }));
+                    return;
+                }
+            };
+            let vram_gb = b["vram_profile_gb"].as_u64().unwrap_or(24) as u32;
+            let arch = match b["arch"].as_str().unwrap_or("video") {
+                "krea" => LoraArch::Krea,
+                "klein" => LoraArch::Klein,
+                "flux3" => LoraArch::Flux3,
+                _ => LoraArch::Video,
+            };
+            let job = ctx.jobs.submit_graph(label, graph, ctx.active_comfy_url(), vram_gb, arch, 1, None);
+            send_json(&mut stream, 200, &json!({ "ok": true, "job": job }));
         }
         ("GET", ["api", "cinema", "catalog"]) => {
             send_json(&mut stream, 200, &cinema::full_catalog_json());
@@ -220,7 +339,7 @@ fn handle_client(mut stream: TcpStream, ctx: Arc<McpContext>) {
                     "recipes": turbo::TURBO_RECIPES,
                     "transitions": turbo::TRANSITION_EFFECTS,
                     "ltx_ic_effects": turbo::LTX_IC_EFFECTS,
-                    "training_engines": persona::TRAINING_ENGINES,
+                    "training_engines": crate::persona::TRAINING_ENGINES,
                 }),
             );
         }
@@ -232,8 +351,7 @@ fn handle_client(mut stream: TcpStream, ctx: Arc<McpContext>) {
             }
         }
         ("GET", ["api", "vram", "manifest"]) => {
-            let manifest = vram::swap_manifest();
-            send_json(&mut stream, 200, &json!({ "profiles": vram::VRAM_PROFILES, "rules": manifest }));
+            send_json(&mut stream, 200, &json!({ "profiles": vram::VRAM_PROFILES, "rules": vram::swap_manifest() }));
         }
         ("POST", ["api", "vram", "downgrade"]) => {
             let b = parse_body_json(&req);
@@ -327,6 +445,37 @@ fn handle_client(mut stream: TcpStream, ctx: Arc<McpContext>) {
                 Err(e) => send_json(&mut stream, 400, &json!({ "error": e })),
             }
         }
+        ("GET", ["api", "dream", "proposals"]) => {
+            send_json(&mut stream, 200, &json!({ "proposals": dream_rsi::list_proposals() }));
+        }
+        ("POST", ["api", "dream", "council-run"]) => {
+            let b = parse_body_json(&req);
+            let pid = b["proposal_id"].as_str().unwrap_or("DREAM-COS-01-COMFY-WS-LIVE");
+            let rounds = b["rounds"].as_u64().unwrap_or(5) as u8;
+            match dream_rsi::run_local_triple_council(pid, rounds) {
+                Ok(res) => send_json(&mut stream, 200, &serde_json::to_value(res).unwrap_or(Value::Null)),
+                Err(e) => send_json(&mut stream, 400, &json!({ "error": e })),
+            }
+        }
+        ("POST", ["api", "dream", "apply"]) => {
+            let b = parse_body_json(&req);
+            let pid = b["proposal_id"].as_str().unwrap_or("");
+            let stage = b["stage"].as_str().unwrap_or("arm");
+            let token = b["confirm_token"].as_str();
+            match dream_rsi::handle_two_click_gate(pid, stage, token) {
+                Ok(v) => send_json(&mut stream, 200, &v),
+                Err(e) => send_json(&mut stream, 400, &json!({ "error": e })),
+            }
+        }
+        ("POST", ["api", "dream", "compile-prompt"]) => {
+            let b = parse_body_json(&req);
+            let pid = b["proposal_id"].as_str().unwrap_or("");
+            let ide = b["ide"].as_str().unwrap_or("antigravity");
+            match dream_rsi::compile_multi_ide_prompt(pid, ide) {
+                Ok(v) => send_json(&mut stream, 200, &v),
+                Err(e) => send_json(&mut stream, 400, &json!({ "error": e })),
+            }
+        }
         ("POST", ["api", "mcp"]) => {
             let b = parse_body_json(&req);
             let resp = mcp::handle_jsonrpc(&ctx, &b);
@@ -340,11 +489,12 @@ fn handle_client(mut stream: TcpStream, ctx: Arc<McpContext>) {
 pub fn serve(bind: &str, port: u16, ctx: McpContext) -> Result<(), String> {
     let addr = format!("{}:{}", bind, port);
     let listener = TcpListener::bind(&addr).map_err(|e| format!("Failed to bind {}: {}", addr, e))?;
+    let _ = nala_bridge::register_app_manifest(port);
     println!("NALA-CreatorOS-Studio-rs v{} · {}-{}", VERSION, std::env::consts::OS, std::env::consts::ARCH);
     println!("  Studio Cockpit : http://{}:{}", bind, port);
     println!("  MCP Endpoint   : http://{}:{}/api/mcp  (or --stdio-mcp)", bind, port);
     println!("  ComfyUI Target : {}", ctx.comfy_url);
-    println!("  Workflows Dir  : {}", ctx.workflows_dir.display());
+    println!("  Data Dir       : {}", ctx.data_dir.display());
 
     let shared = Arc::new(ctx);
     for stream in listener.incoming().flatten() {

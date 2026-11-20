@@ -1,12 +1,15 @@
 //! Native Rust JSON-RPC 2.0 MCP Server (both `--stdio-mcp` and `POST /api/mcp`).
 //!
-//! Exposes 16 structured studio tools covering all 8 CreatorOS-Studio Pearls (`P1`–`P8`)
-//! for `NALA-CineSync-Studio v4.2.0`, `NALA-MCP-cORe`, Antigravity, Gemini CLI & ZCode.
+//! Exposes **22 structured studio tools** covering all 8 CreatorOS-Studio Pearls (`P1`–`P8`),
+//! NALA-OS/CineSync Bridge, Live Job Queue & Media Gallery, and the 2-Click Dream/REA/RSI Studio.
 
 use crate::cinema::{self, ShotCard};
 use crate::clip_qa;
 use crate::comfy;
 use crate::director;
+use crate::dream_rsi;
+use crate::jobs::JobManager;
+use crate::nala_bridge;
 use crate::persona::{self, LoraArch, Persona, PersonaVault};
 use crate::turbo;
 use crate::vram;
@@ -23,22 +26,46 @@ pub struct McpContext {
     pub comfy_url: String,
     pub workflows_dir: PathBuf,
     pub data_dir: PathBuf,
+    pub port: u16,
+    pub jobs: JobManager,
 }
 
 impl McpContext {
     pub fn from_env() -> Self {
+        let ep = nala_bridge::discover_endpoints();
         let root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let wf = std::env::var("CREATOROS_WORKFLOWS_DIR")
             .map(PathBuf::from)
-            .unwrap_or_else(|_| root.join("workflows"));
-        let data = std::env::var("CREATOROS_DATA_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| root.join("data").join("runtime"));
+            .unwrap_or_else(|_| {
+                let candidate = root.join("workflows");
+                if candidate.exists() {
+                    candidate
+                } else {
+                    std::env::current_exe()
+                        .ok()
+                        .and_then(|e| e.parent().map(|p| p.join("../Resources/workflows")))
+                        .filter(|p| p.exists())
+                        .unwrap_or(candidate)
+                }
+            });
+        let data = nala_bridge::default_data_dir();
+        let port: u16 = std::env::var("NALA_CREATOROS_PORT")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(8787);
+        let jobs = JobManager::new(data.clone());
         Self {
-            comfy_url: comfy::default_comfy_url(),
+            comfy_url: ep.comfy_url,
             workflows_dir: wf,
             data_dir: data,
+            port,
+            jobs,
         }
+    }
+
+    pub fn active_comfy_url(&self) -> String {
+        let ep = nala_bridge::discover_endpoints();
+        nala_bridge::resolve_active_comfy_url(&ep)
     }
 
     pub fn persona_path(&self) -> PathBuf {
@@ -52,6 +79,26 @@ pub fn tools_list() -> Value {
             "name": "machine_status",
             "description": "Probe ComfyUI connectivity, GPU VRAM, active 24/16/12/8 GB VRAM tier profile, queue length, and engine version.",
             "inputSchema": { "type": "object", "properties": { "comfy_url": { "type": "string" } } }
+        },
+        {
+            "name": "nala_bridge_status",
+            "description": "Probe NALA-OS auto-discovered backends (Cluster/Local ComfyUI, Local Ollama GPU, NALA-CineSync-Studio Bridge) and AppRegistry v1 status.",
+            "inputSchema": { "type": "object", "properties": {} }
+        },
+        {
+            "name": "send_to_cinesync",
+            "description": "Send a local rendered media file directly into a running NALA-CineSync-Studio NLE instance.",
+            "inputSchema": { "type": "object", "properties": { "path": { "type": "string" } }, "required": ["path"] }
+        },
+        {
+            "name": "list_jobs",
+            "description": "List recent ComfyUI render jobs with VRAM swaps, Persona LoRA count, outputs, and P2 Auto-Clip-QA results.",
+            "inputSchema": { "type": "object", "properties": {} }
+        },
+        {
+            "name": "list_media",
+            "description": "List rendered and uploaded local media files in the studio gallery.",
+            "inputSchema": { "type": "object", "properties": {} }
         },
         {
             "name": "compose_shot_card",
@@ -78,13 +125,7 @@ pub fn tools_list() -> Value {
         {
             "name": "list_looks",
             "description": "P1: List or search all 56 curated CreatorOS studio looks (editorial, cinema, comic, 3D, retouch).",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "query": { "type": "string" },
-                    "family": { "type": "string" }
-                }
-            }
+            "inputSchema": { "type": "object", "properties": { "query": { "type": "string" }, "family": { "type": "string" } } }
         },
         {
             "name": "list_camera_presets",
@@ -93,7 +134,7 @@ pub fn tools_list() -> Value {
         },
         {
             "name": "check_clip_qa",
-            "description": "P2 Zero-Python Auto-Clip-QA: Inspect a local video clip with native Rust + FFmpeg for black frames, frozen segments, mid-shot jump cuts, heavy blur, and optional loop-seam SSIM, returning an Auto-Retake decision.",
+            "description": "P2 Zero-Python Auto-Clip-QA: Inspect a local video clip with native Rust + FFmpeg for black frames, frozen segments, mid-shot jump cuts, heavy blur, and loop-seam SSIM.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -107,15 +148,11 @@ pub fn tools_list() -> Value {
         {
             "name": "detect_video_cuts",
             "description": "P2 Shot-Cut Detector: Detect hard editorial cuts in a video file for shot-by-shot rendering.",
-            "inputSchema": {
-                "type": "object",
-                "properties": { "path": { "type": "string" } },
-                "required": ["path"]
-            }
+            "inputSchema": { "type": "object", "properties": { "path": { "type": "string" } }, "required": ["path"] }
         },
         {
             "name": "build_turbo_graph",
-            "description": "P3 Turbo Recipes: Build a 4-step Qwen-Image-Edit Lightning, 4-step Wan 2.2 Fun VACE lightx2v, or LTX-2.5 Transition Morph ComfyUI API graph (with optional automatic VRAM downgrade and Persona LoRA stacking).",
+            "description": "P3 Turbo Recipes: Build (and optionally submit) a 4-step Qwen-Image-Edit Lightning, 4-step Wan 2.2 Fun VACE lightx2v, or LTX-2.5 Transition Morph ComfyUI API graph.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -137,13 +174,10 @@ pub fn tools_list() -> Value {
         },
         {
             "name": "downgrade_workflow_vram",
-            "description": "P4 Adaptive VRAM Swapper: Rewrite heavy FP16/FP8 loaders in a ComfyUI API graph to fit 24, 16, 12, or 8 GB VRAM (including 8 GB 480p Wan clamp).",
+            "description": "P4 Adaptive VRAM Swapper: Rewrite heavy FP16/FP8 loaders in a ComfyUI API graph to fit 24, 16, 12, or 8 GB VRAM.",
             "inputSchema": {
                 "type": "object",
-                "properties": {
-                    "graph": { "type": "object" },
-                    "profile_gb": { "type": "integer", "enum": [24, 16, 12, 8] }
-                },
+                "properties": { "graph": { "type": "object" }, "profile_gb": { "type": "integer", "enum": [24, 16, 12, 8] } },
                 "required": ["graph", "profile_gb"]
             }
         },
@@ -182,7 +216,7 @@ pub fn tools_list() -> Value {
         },
         {
             "name": "build_ripple_graph",
-            "description": "P6 Ripple Paint-a-Plate: Build a 3-stage SAM3 + Frame-1 edit + LTX25_Ripple_v11 temporal propagation graph to swap an object/garment in a video without flicker.",
+            "description": "P6 Ripple Paint-a-Plate: Build a 3-stage SAM3 + Frame-1 edit + LTX25_Ripple_v11 temporal propagation graph.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -212,7 +246,7 @@ pub fn tools_list() -> Value {
         },
         {
             "name": "prepare_lora_training",
-            "description": "P7 In-UI Identity LoRA Trainer: Generate an ai-toolkit YAML training plan and time estimate for FLUX.2 Klein 9B, Krea 2, or FLUX 3 Klein.",
+            "description": "P7 In-UI Identity LoRA Trainer: Generate an ai-toolkit YAML training plan and time estimate.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -226,7 +260,7 @@ pub fn tools_list() -> Value {
         },
         {
             "name": "list_workflows",
-            "description": "P8 Nothing-is-a-Black-Box: List all bundled ComfyUI workflows with format (api/editor), node count, and template slots.",
+            "description": "P8 Nothing-is-a-Black-Box: List all bundled ComfyUI workflows with format, node count, and template slots.",
             "inputSchema": { "type": "object", "properties": {} }
         },
         {
@@ -234,10 +268,7 @@ pub fn tools_list() -> Value {
             "description": "P8: Convert a ComfyUI Editor-format workflow JSON into executable API format using object_info metadata.",
             "inputSchema": {
                 "type": "object",
-                "properties": {
-                    "editor_json": { "type": "object" },
-                    "object_info": { "type": "object" }
-                },
+                "properties": { "editor_json": { "type": "object" }, "object_info": { "type": "object" } },
                 "required": ["editor_json", "object_info"]
             }
         },
@@ -258,6 +289,23 @@ pub fn tools_list() -> Value {
                 },
                 "required": ["source"]
             }
+        },
+        {
+            "name": "list_dream_proposals",
+            "description": "Dream/REA/RSI Engine: List self-evolution proposals with Solution Matrix & Delta Overview Matrix (Performance / Features / Security).",
+            "inputSchema": { "type": "object", "properties": {} }
+        },
+        {
+            "name": "compile_ide_prompt",
+            "description": "Dream/REA/RSI Studio: Compile a ready-to-paste prompt for Codex, Antigravity, ZCode, or OpenCode ending verbatim with the mandatory NALA evolution directive.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "proposal_id": { "type": "string" },
+                    "ide": { "type": "string", "enum": ["codex", "antigravity", "zcode", "opencode"], "default": "antigravity" }
+                },
+                "required": ["proposal_id"]
+            }
         }
     ])
 }
@@ -268,8 +316,9 @@ pub fn dispatch_tool(ctx: &McpContext, name: &str, args: &Value) -> Result<Value
             let url = args["comfy_url"]
                 .as_str()
                 .filter(|s| !s.is_empty())
-                .unwrap_or(&ctx.comfy_url);
-            let st = comfy::probe_machine(url);
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| ctx.active_comfy_url());
+            let st = comfy::probe_machine(&url);
             Ok(json!({
                 "engine": "NALA-CreatorOS-Studio-rs",
                 "version": VERSION,
@@ -281,6 +330,16 @@ pub fn dispatch_tool(ctx: &McpContext, name: &str, args: &Value) -> Result<Value
                 "workflows_count": workflows::list_workflows(&ctx.workflows_dir).len(),
             }))
         }
+        "nala_bridge_status" => {
+            let st = nala_bridge::probe_nala_ecosystem(ctx.port);
+            Ok(serde_json::to_value(st).map_err(|e| e.to_string())?)
+        }
+        "send_to_cinesync" => {
+            let p = args["path"].as_str().ok_or("Missing 'path'")?;
+            nala_bridge::send_media_to_cinesync(Path::new(p))
+        }
+        "list_jobs" => Ok(json!({ "jobs": ctx.jobs.list_jobs() })),
+        "list_media" => Ok(json!({ "media": ctx.jobs.list_media() })),
         "compose_shot_card" => {
             let card: ShotCard = serde_json::from_value(args.clone()).map_err(|e| e.to_string())?;
             let prompt = cinema::compose_shot_card(&card, None);
@@ -344,21 +403,20 @@ pub fn dispatch_tool(ctx: &McpContext, name: &str, args: &Value) -> Result<Value
             };
             let vault = PersonaVault::load(&ctx.persona_path());
             let prepared = comfy::prepare_graph(&raw_graph, vram_gb, None, vault.active_persona(), arch);
-            let submitted = if args["submit"].as_bool().unwrap_or(false) {
-                Some(comfy::submit_prompt(
-                    &ctx.comfy_url,
-                    "nala-creatoros-rs",
-                    &prepared.graph,
-                    Some(&ctx.data_dir.join("sidecars")),
-                    Some(&format!("{}_{}", recipe, seed)),
-                )?)
+            let job = if args["submit"].as_bool().unwrap_or(false) {
+                Some(ctx.jobs.submit_graph(
+                    recipe,
+                    raw_graph,
+                    ctx.active_comfy_url(),
+                    vram_gb,
+                    arch,
+                    1,
+                    None,
+                ))
             } else {
                 None
             };
-            Ok(json!({
-                "prepared": prepared,
-                "submitted": submitted,
-            }))
+            Ok(json!({ "prepared": prepared, "job": job }))
         }
         "downgrade_workflow_vram" => {
             let graph = args.get("graph").ok_or("Missing 'graph'")?;
@@ -439,14 +497,7 @@ pub fn dispatch_tool(ctx: &McpContext, name: &str, args: &Value) -> Result<Value
             let trig = args["trigger_word"].as_str().ok_or("Missing 'trigger_word'")?;
             let eng = args["engine"].as_str().unwrap_or("klein");
             let steps = args["steps"].as_u64().unwrap_or(1000) as u32;
-            let plan = persona::build_training_plan(
-                jid,
-                eng,
-                trig,
-                steps,
-                &ctx.data_dir.join("trainings"),
-                None,
-            )?;
+            let plan = persona::build_training_plan(jid, eng, trig, steps, &ctx.data_dir.join("trainings"), None)?;
             Ok(serde_json::to_value(plan).map_err(|e| e.to_string())?)
         }
         "list_workflows" => {
@@ -473,14 +524,19 @@ pub fn dispatch_tool(ctx: &McpContext, name: &str, args: &Value) -> Result<Value
             )?;
             Ok(serde_json::to_value(plan).map_err(|e| e.to_string())?)
         }
+        "list_dream_proposals" => Ok(json!({ "proposals": dream_rsi::list_proposals() })),
+        "compile_ide_prompt" => {
+            let pid = args["proposal_id"].as_str().ok_or("Missing 'proposal_id'")?;
+            let ide = args["ide"].as_str().unwrap_or("antigravity");
+            dream_rsi::compile_multi_ide_prompt(pid, ide)
+        }
         _ => Err(format!("Unknown MCP tool: {}", name)),
     }
 }
 
-/// Handles a single JSON-RPC 2.0 MCP message and returns an optional response Value.
 pub fn handle_jsonrpc(ctx: &McpContext, req: &Value) -> Value {
     let Some(id) = req.get("id").cloned() else {
-        return Value::Null; // Notification — no response
+        return Value::Null;
     };
     let method = req["method"].as_str().unwrap_or("");
     let params = req.get("params").cloned().unwrap_or(Value::Null);
@@ -492,7 +548,7 @@ pub fn handle_jsonrpc(ctx: &McpContext, req: &Value) -> Value {
                 "protocolVersion": params["protocolVersion"].as_str().unwrap_or(PROTOCOL_VERSION),
                 "capabilities": { "tools": {} },
                 "serverInfo": { "name": "nala-creatoros-studio-rs", "version": VERSION },
-                "instructions": "100% Native Safe Rust AI Cinema, ComfyUI Turbo-Recipe, Adaptive 8-24GB VRAM Swapper, Zero-Python Auto-Clip-QA, Camera Director & SeedVR2 Studio Engine."
+                "instructions": "100% Native Safe Rust Standalone Tri-OS AI Cinema, ComfyUI Turbo-Recipe, Adaptive 8-24GB VRAM Swapper, Zero-Python Auto-Clip-QA, NALA-OS Bridge & 2-Click Dream/REA/RSI Engine."
             }
         }),
         "ping" => json!({ "jsonrpc": "2.0", "id": id, "result": {} }),
@@ -512,10 +568,7 @@ pub fn handle_jsonrpc(ctx: &McpContext, req: &Value) -> Value {
                 Err(err) => json!({
                     "jsonrpc": "2.0",
                     "id": id,
-                    "result": {
-                        "content": [{ "type": "text", "text": err }],
-                        "isError": true
-                    }
+                    "result": { "content": [{ "type": "text", "text": err }], "isError": true }
                 }),
             }
         }
@@ -527,7 +580,6 @@ pub fn handle_jsonrpc(ctx: &McpContext, req: &Value) -> Value {
     }
 }
 
-/// Runs the MCP server over stdin/stdout (one JSON-RPC 2.0 object per line).
 pub fn run_stdio_mcp(ctx: &McpContext) {
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout();
@@ -546,7 +598,6 @@ pub fn run_stdio_mcp(ctx: &McpContext) {
     }
 }
 
-/// Helper to fill a workflow by ID with slot overrides.
 pub fn fill_named_workflow(workflows_dir: &Path, id: &str, slots: &HashMap<String, Value>) -> Result<Value, String> {
     let raw = workflows::load_workflow_json(workflows_dir, id)?;
     Ok(workflows::fill_workflow_slots(&raw, slots))
@@ -557,10 +608,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn lists_all_16_mcp_tools_and_dispatches_shot_card() {
+    fn lists_all_22_mcp_tools_and_dispatches_dream_prompt() {
         let ctx = McpContext::from_env();
         let list = handle_jsonrpc(&ctx, &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }));
-        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 16);
+        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 22);
 
         let call = handle_jsonrpc(
             &ctx,
@@ -569,12 +620,12 @@ mod tests {
                 "id": 2,
                 "method": "tools/call",
                 "params": {
-                    "name": "compose_shot_card",
-                    "arguments": { "scene": "cyberpunk rooftop concert", "four_light_sweep": true }
+                    "name": "compile_ide_prompt",
+                    "arguments": { "proposal_id": "DREAM-COS-01-COMFY-WS-LIVE", "ide": "codex" }
                 }
             }),
         );
         assert!(call["result"]["isError"].is_null());
-        assert_eq!(call["result"]["structuredContent"]["four_light_sweep"].as_array().unwrap().len(), 4);
+        assert_eq!(call["result"]["structuredContent"]["ends_with_mandatory_directive"], true);
     }
 }
