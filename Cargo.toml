@@ -1,9 +1,9 @@
 [package]
 name = "nala-creatoros-studio-rs"
-version = "1.1.0"
+version = "1.2.0"
 edition = "2021"
 license = "Apache-2.0"
-description = "100% Native Safe Rust Standalone Tri-OS AI Cinema Studio, ComfyUI 4-Step Turbo Engine, Adaptive 8-24GB VRAM Swapper, Zero-Python Auto-Clip-QA, NALA-OS Bridge & MCP Server"
+description = "100% Native Safe Rust Standalone Tri-OS AI Cinema Studio, ComfyUI 4-Step Turbo & FastH3 V2 Engine, Long Take Director, Adaptive Metal/ROCm/CUDA VRAM Swapper, RFC-6455 WS Progress, Zero-Python Auto-Clip-QA & 26-Tool MCP Server"
 repository = "https://github.com/Master-MD/NALA-CreatorOS-Studio-rs"
 
 [lib]

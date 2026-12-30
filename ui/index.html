@@ -158,8 +158,8 @@
   <div class="brand">
     <div class="logo-mark">RS</div>
     <h1>NALA-CreatorOS-Studio</h1>
-    <span class="pill" id="verBadge">v1.1.0</span>
-    <span class="pill amber">100% NATIVE RUST · 0 PYTHON</span>
+    <span class="pill" id="verBadge">v1.2.0</span>
+    <span class="pill amber">100% NATIVE RUST · 0 PYTHON · WS LIVE</span>
   </div>
   <div class="header-right">
     <div class="telemetry" id="machineBar"><span class="dot off"></span>Probing…</div>
@@ -292,6 +292,34 @@
           <div class="field"><label>Neues Element</label><input id="rpRep" value="tactical neon hoodie" /></div>
         </div>
         <button class="btn" onclick="buildRipple()">Ripple Graph erzeugen</button>
+        <hr style="border-color:var(--border);margin:16px 0;" />
+        <h2>Upstream · Long Take Director (MiniMax H3 · 17–64 s)</h2>
+        <div class="row">
+          <div class="field"><label>Take ID</label><input id="ltId" value="club_oner_v1" /></div>
+          <div class="field"><label>Fenster (2–8 · 24 fps)</label><input id="ltWin" type="number" min="2" max="8" value="4" /></div>
+        </div>
+        <div class="row">
+          <div class="field"><label>Director Action</label>
+            <select id="ltAct">
+              <option value="approve">approve (Next Window)</option>
+              <option value="reroll">reroll (New Seed)</option>
+              <option value="rewind">rewind (Back 1 Window)</option>
+              <option value="blend">blend (Final Capstone)</option>
+            </select>
+          </div>
+          <div class="field"><label>GPU Backend (Metal/ROCm/CUDA)</label>
+            <select id="ltBackend">
+              <option value="cuda">NVIDIA CUDA</option>
+              <option value="apple_metal">Apple Silicon Metal (55% Unified + BF16)</option>
+              <option value="amd_rocm">AMD ROCm (BF16)</option>
+            </select>
+          </div>
+        </div>
+        <div class="actions">
+          <button class="btn" onclick="buildLongTake()">Long Take Plan erzeugen</button>
+          <button class="btn sec" onclick="buildFastH3()">FastH3 V2 8-Step</button>
+          <button class="btn sec" onclick="buildFlux3Ref()">FLUX 3 Multi-Ref</button>
+        </div>
       </div>
       <div class="card">
         <h2>Director API-Graph Output</h2>
@@ -373,6 +401,7 @@
         <div class="actions">
           <button class="btn" onclick="saveNalaConfig()" data-i18n="btn_save_cfg">Speichern &amp; Live testen</button>
           <button class="btn sec" onclick="loadNalaStatus()">↻ Live-Probe</button>
+          <button class="btn sec" onclick="syncCineSyncVault()">🔗 Zero-Copy CineSync Vault Sync</button>
         </div>
       </div>
       <div class="card">
@@ -623,6 +652,25 @@ async function buildReshoot() {
 async function buildRipple() {
   const r = await fetch('/api/director/ripple', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ source_video: document.getElementById('rsSrc').value, target: document.getElementById('rpTarget').value, replacement: document.getElementById('rpRep').value }) }).then(x => x.json());
   document.getElementById('dirOut').textContent = JSON.stringify(r, null, 2);
+}
+async function buildLongTake() {
+  const payload = { take_id: document.getElementById('ltId').value, source_image: document.getElementById('tbSrc').value || 'hero_frame_01.png', aspect: '16:9', windows: Number(document.getElementById('ltWin').value), action: document.getElementById('ltAct').value, prompts: [document.getElementById('scScene').value] };
+  const r = await fetch('/api/director/long-take', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload) }).then(x => x.json());
+  document.getElementById('dirOut').textContent = JSON.stringify(r, null, 2);
+}
+async function buildFastH3() {
+  const payload = { source_image: document.getElementById('tbSrc').value || 'hero_frame_01.png', prompt: document.getElementById('scScene').value, aspect: '16:9', frames: 121, backend: document.getElementById('ltBackend').value };
+  const r = await fetch('/api/turbo/fasth3', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload) }).then(x => x.json());
+  document.getElementById('dirOut').textContent = JSON.stringify(r, null, 2);
+}
+async function buildFlux3Ref() {
+  const payload = { reference_images: [document.getElementById('tbSrc').value || 'hero_frame_01.png'], prompt: document.getElementById('scScene').value, width: 1024, height: 1344, backend: document.getElementById('ltBackend').value };
+  const r = await fetch('/api/turbo/flux3-ref', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload) }).then(x => x.json());
+  document.getElementById('dirOut').textContent = JSON.stringify(r, null, 2);
+}
+async function syncCineSyncVault() {
+  const r = await fetch('/api/nala/sync-vault', { method: 'POST' }).then(x => x.json());
+  document.getElementById('nalaOut').textContent = JSON.stringify(r, null, 2);
 }
 async function planTraining() {
   const payload = {

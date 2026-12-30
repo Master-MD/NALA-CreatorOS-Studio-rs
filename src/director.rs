@@ -328,12 +328,100 @@ pub fn build_ripple_video_edit_graph(
     Ok(g)
 }
 
+/// Upstream `daa3e21` (`server/planlong.js`): Directed Long Take constants (MiniMax H3 multi-window).
+pub const LONG_TAKE_WINDOW_FRAMES: u32 = 226;
+pub const LONG_TAKE_OVERLAP_FRAMES: u32 = 39;
+pub const LONG_TAKE_MIN_WINDOWS: u32 = 2;
+pub const LONG_TAKE_MAX_WINDOWS: u32 = 8;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LongTakePlan {
+    pub take_id: String,
+    pub source_image: String,
+    pub aspect: String,
+    pub windows: u32,
+    pub total_frames: u32,
+    pub duration_s: f32,
+    pub action: String,
+    pub window_prompts: Vec<String>,
+    pub graph: Value,
+}
+
+/// Computes total frames for a directed Long Take of `windows` windows (`226 + (n - 1) * (226 - 39)`).
+pub fn long_take_frames(windows: u32) -> u32 {
+    let n = windows.clamp(LONG_TAKE_MIN_WINDOWS, LONG_TAKE_MAX_WINDOWS);
+    LONG_TAKE_WINDOW_FRAMES + (n - 1) * (LONG_TAKE_WINDOW_FRAMES - LONG_TAKE_OVERLAP_FRAMES)
+}
+
+/// Builds an upstream **`Long Take` Multi-Window Director** (`17.2s`–`64.0s` @ 24fps) plan + ComfyUI graph
+/// supporting `reroll`, `approve`, `rewind`, and `blend` director actions.
+pub fn build_long_take_plan(
+    take_id: &str,
+    source_image: &str,
+    aspect: &str,
+    windows: u32,
+    action: &str,
+    prompts: &[String],
+    seed: u64,
+) -> Result<LongTakePlan, String> {
+    let safe_id = security::sanitize_slug(take_id);
+    if safe_id.is_empty() {
+        return Err("Invalid take_id for Long Take".into());
+    }
+    let safe_img = security::sanitize_filename(source_image)?;
+    let n = windows.clamp(LONG_TAKE_MIN_WINDOWS, LONG_TAKE_MAX_WINDOWS);
+    let act = match action {
+        "reroll" | "approve" | "rewind" | "blend" => action.to_string(),
+        _ => "approve".to_string(),
+    };
+    let fmt_label = match aspect {
+        "16:9" => "16:9 (Widescreen)",
+        "1:1" => "1:1 (Square)",
+        _ => "9:16 (Portrait Widescreen)",
+    };
+    let total_frames = long_take_frames(n);
+    let duration_s = ((total_frames as f32 / 24.0) * 10.0).round() / 10.0;
+    let mut win_prompts: Vec<String> = prompts
+        .iter()
+        .take(n as usize)
+        .map(|s| security::sanitize_text(s, 360))
+        .collect();
+    while win_prompts.len() < n as usize {
+        win_prompts.push(
+            win_prompts
+                .last()
+                .cloned()
+                .unwrap_or_else(|| "continuous cinematic camera move, coherent lighting and identity".into()),
+        );
+    }
+
+    let graph = json!({
+        "unet":     { "class_type": "UNETLoader", "inputs": { "unet_name": "fastvideo_fasth3_8step_v2_pruned_int8_convrot.safetensors", "weight_dtype": "default" } },
+        "img":      { "class_type": "LoadImage", "inputs": { "image": safe_img } },
+        "hybrid":   { "class_type": "H3ClownHybridWindows", "inputs": { "model": ["unet", 0], "window_length": LONG_TAKE_WINDOW_FRAMES, "overlap": LONG_TAKE_OVERLAP_FRAMES, "switch_step": 6, "capstone_step": 6 } },
+        "director": { "class_type": "GeiruWindowDirector", "inputs": { "model": ["hybrid", 0], "start_image": ["img", 0], "take_id": safe_id, "windows": n, "aspect": fmt_label, "action": act, "seed": seed, "prompts": win_prompts } },
+        "save":     { "class_type": "SaveVideo", "inputs": { "video": ["director", 0], "filename_prefix": format!("nala/longtake_{}", safe_id), "format": "auto", "codec": "auto" } }
+    });
+
+    Ok(LongTakePlan {
+        take_id: safe_id,
+        source_image: safe_img,
+        aspect: aspect.to_string(),
+        windows: n,
+        total_frames,
+        duration_s,
+        action: act,
+        window_prompts: win_prompts,
+        graph,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn generates_coverage_reshoot_and_ripple() {
+    fn generates_coverage_reshoot_ripple_and_long_take() {
         let mut base = ShotCard::default();
         base.scene = "musician standing on stage under laser grid".into();
         let cov = plan_three_shot_coverage(&base);
@@ -359,5 +447,13 @@ mod tests {
         .unwrap();
         assert_eq!(ripple["lora"]["inputs"]["lora_name"], RIPPLE_IC_LORA);
         assert!(ripple.get("audio_trim").is_some());
+
+        // Long Take: 2 windows = 413 frames (~17.2s), 8 windows = 1535 frames (~64.0s)
+        assert_eq!(long_take_frames(2), 413);
+        assert_eq!(long_take_frames(8), 1535);
+        let lt = build_long_take_plan("club_oner", "hero.png", "16:9", 4, "approve", &["slow push-in".into()], 7).unwrap();
+        assert_eq!(lt.windows, 4);
+        assert_eq!(lt.window_prompts.len(), 4);
+        assert_eq!(lt.graph["director"]["inputs"]["action"], "approve");
     }
 }

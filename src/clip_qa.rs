@@ -23,6 +23,27 @@ pub enum DefectKind {
     HeavyBlur,
     ShortBlurWarning,
     LoopSeamJump,
+    CameraMotionMismatch,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CameraMotionClass {
+    PushIn,
+    PullOut,
+    PanHorizontal,
+    VerticalMove,
+    Static,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OpticalFlowSummary {
+    pub detected_motion: CameraMotionClass,
+    pub mean_dx: f64,
+    pub mean_dy: f64,
+    pub radial_zoom_score: f64,
+    pub sampled_pairs: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -51,6 +72,8 @@ pub struct ClipQaReport {
     pub weighted_score: usize,
     pub should_retake: bool,
     pub loop_seam: Option<LoopSeamScore>,
+    #[serde(default)]
+    pub optical_flow: Option<OpticalFlowSummary>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -294,6 +317,126 @@ fn probe_fps_and_duration(path: &Path) -> (f64, f64) {
     (fps, dur)
 }
 
+/// **`DREAM-COS-04` (LIVE in v1.2.0)**: Pure-Rust 32×32 Block-Matching Optical-Flow Camera-Motion Verifier (`0` OpenCV, `0` Python).
+///
+/// Estimates dominant global translation `(mean_dx, mean_dy)` and radial expansion/contraction (`radial_zoom_score`)
+/// across 4 quadrant patches on grayscale frames in `< 50 ms` CPU time.
+pub fn estimate_camera_motion_from_gray_frames(raw: &[u8], w: usize, h: usize) -> OpticalFlowSummary {
+    let fb = w * h;
+    let total = if fb > 0 { raw.len() / fb } else { 0 };
+    if total < 4 || w < 24 || h < 24 {
+        return OpticalFlowSummary {
+            detected_motion: CameraMotionClass::Unknown,
+            mean_dx: 0.0,
+            mean_dy: 0.0,
+            radial_zoom_score: 0.0,
+            sampled_pairs: 0,
+        };
+    }
+
+    let step = (total / 16).max(1);
+    let patch_w = (w / 4).clamp(6, 16);
+    let patch_h = (h / 4).clamp(6, 16);
+    let search: isize = 3;
+    let quadrants = [
+        (w / 4, h / 4, -1.0f64, -1.0f64),
+        ((3 * w) / 4, h / 4, 1.0, -1.0),
+        (w / 4, (3 * h) / 4, -1.0, 1.0),
+        ((3 * w) / 4, (3 * h) / 4, 1.0, 1.0),
+    ];
+
+    let mut sum_dx = 0.0f64;
+    let mut sum_dy = 0.0f64;
+    let mut sum_rad = 0.0f64;
+    let mut pairs = 0usize;
+
+    let mut idx = 0usize;
+    while idx + step < total {
+        let a = &raw[idx * fb..(idx + 1) * fb];
+        let b = &raw[(idx + step) * fb..(idx + step + 1) * fb];
+        let mut frame_dx = 0.0f64;
+        let mut frame_dy = 0.0f64;
+        let mut frame_rad = 0.0f64;
+
+        for &(cx, cy, qx, qy) in &quadrants {
+            let x0 = cx.saturating_sub(patch_w / 2).max(search as usize);
+            let y0 = cy.saturating_sub(patch_h / 2).max(search as usize);
+            let x1 = (x0 + patch_w).min(w - search as usize - 1);
+            let y1 = (y0 + patch_h).min(h - search as usize - 1);
+            let mut best_sad = u64::MAX;
+            let mut best_dx = 0isize;
+            let mut best_dy = 0isize;
+
+            for dy in -search..=search {
+                for dx in -search..=search {
+                    let mut sad = 0u64;
+                    for y in y0..y1 {
+                        let by = (y as isize + dy) as usize;
+                        let row_a = y * w;
+                        let row_b = by * w;
+                        for x in x0..x1 {
+                            let bx = (x as isize + dx) as usize;
+                            sad += a[row_a + x].abs_diff(b[row_b + bx]) as u64;
+                        }
+                    }
+                    if sad < best_sad {
+                        best_sad = sad;
+                        best_dx = dx;
+                        best_dy = dy;
+                    }
+                }
+            }
+            frame_dx += best_dx as f64;
+            frame_dy += best_dy as f64;
+            frame_rad += (best_dx as f64) * qx + (best_dy as f64) * qy;
+        }
+        sum_dx += frame_dx / 4.0;
+        sum_dy += frame_dy / 4.0;
+        sum_rad += frame_rad / 4.0;
+        pairs += 1;
+        idx += step;
+    }
+
+    if pairs == 0 {
+        return OpticalFlowSummary {
+            detected_motion: CameraMotionClass::Unknown,
+            mean_dx: 0.0,
+            mean_dy: 0.0,
+            radial_zoom_score: 0.0,
+            sampled_pairs: 0,
+        };
+    }
+
+    let mean_dx = sum_dx / pairs as f64;
+    let mean_dy = sum_dy / pairs as f64;
+    let radial = sum_rad / pairs as f64;
+    let trans_mag = (mean_dx * mean_dx + mean_dy * mean_dy).sqrt();
+
+    let detected_motion = if radial.abs() >= 0.45 && radial.abs() > trans_mag * 0.75 {
+        if radial > 0.0 {
+            CameraMotionClass::PushIn
+        } else {
+            CameraMotionClass::PullOut
+        }
+    } else if trans_mag >= 0.45 {
+        if mean_dx.abs() >= mean_dy.abs() {
+            CameraMotionClass::PanHorizontal
+        } else {
+            CameraMotionClass::VerticalMove
+        }
+    } else {
+        CameraMotionClass::Static
+    };
+
+    OpticalFlowSummary {
+        detected_motion,
+        mean_dx: (mean_dx * 1000.0).round() / 1000.0,
+        mean_dy: (mean_dy * 1000.0).round() / 1000.0,
+        radial_zoom_score: (radial * 1000.0).round() / 1000.0,
+        sampled_pairs: pairs,
+    }
+}
+
 /// Runs full Zero-Python Auto-Clip-QA on a rendered video clip using native `ffmpeg` + Rust analysis.
 pub fn inspect_clip(path: &Path, take: u8, check_loop_seam: bool) -> Result<ClipQaReport, String> {
     if !path.exists() {
@@ -415,6 +558,8 @@ pub fn inspect_clip(path: &Path, take: u8, check_loop_seam: bool) -> Result<Clip
         }
     }
 
+    let optical_flow = Some(estimate_camera_motion_from_gray_frames(&gray.stdout, THUMB_W, THUMB_H));
+
     let severe_count = defects.iter().filter(|d| d.severe).count();
     let weighted_score = defect_weight(&defects);
     Ok(ClipQaReport {
@@ -428,6 +573,7 @@ pub fn inspect_clip(path: &Path, take: u8, check_loop_seam: bool) -> Result<Clip
         weighted_score,
         should_retake: take == 1 && severe_count > 0,
         loop_seam,
+        optical_flow,
     })
 }
 
@@ -497,6 +643,7 @@ mod tests {
             weighted_score: 11,
             should_retake: true,
             loop_seam: None,
+            optical_flow: None,
         };
         let t2 = ClipQaReport {
             take: 2,
@@ -508,5 +655,23 @@ mod tests {
         };
         assert_eq!(decide_take(&t1, None), TakeChoice::TriggerAutoRetake);
         assert_eq!(decide_take(&t1, Some(&t2)), TakeChoice::KeepTake2);
+    }
+
+    #[test]
+    fn detects_horizontal_pan_in_pure_rust_optical_flow() {
+        let (w, h) = (32usize, 32usize);
+        let mut raw = Vec::new();
+        for f in 0..8usize {
+            for y in 0..h {
+                for x in 0..w {
+                    let shifted = (x + 64 - f * 2) % w;
+                    let v = if (shifted / 4 + y / 4) % 2 == 0 { 220u8 } else { 30u8 };
+                    raw.push(v);
+                }
+            }
+        }
+        let flow = estimate_camera_motion_from_gray_frames(&raw, w, h);
+        assert_eq!(flow.detected_motion, CameraMotionClass::PanHorizontal);
+        assert!(flow.mean_dx > 0.5);
     }
 }

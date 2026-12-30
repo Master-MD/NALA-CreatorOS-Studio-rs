@@ -15,6 +15,40 @@ const MODELS_MANIFEST_JSON: &str = include_str!("../data/modeles.json");
 /// Supported VRAM tiers from largest to smallest (in GiB).
 pub const VRAM_PROFILES: &[u32] = &[24, 16, 12, 8];
 
+/// Hardware accelerator family (upstream `fe69290`: Metal / ROCm / CUDA awareness).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum GpuBackend {
+    Cuda,
+    AppleMetal,
+    AmdRocm,
+    Cpu,
+}
+
+impl GpuBackend {
+    /// Detects the active accelerator family from a ComfyUI `/system_stats` device name
+    /// (falling back to the host platform when offline).
+    pub fn detect(device_name: Option<&str>) -> Self {
+        if let Some(name) = device_name {
+            let low = name.to_ascii_lowercase();
+            if low.contains("nvidia") || low.contains("cuda") || low.contains("rtx") || low.contains("gtx") {
+                return Self::Cuda;
+            }
+            if low.contains("mps") || low.contains("metal") || low.contains("apple") {
+                return Self::AppleMetal;
+            }
+            if low.contains("amd") || low.contains("radeon") || low.contains("rocm") || low.contains("gfx") {
+                return Self::AmdRocm;
+            }
+        }
+        if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+            Self::AppleMetal
+        } else {
+            Self::Cuda
+        }
+    }
+}
+
 /// Maximum long side for Wan 2.2 on an 8 GB card (480p fits comfortably; 720p fits at 12 GB+).
 const WAN_MAX_SIDE_8GB: f64 = 832.0;
 
@@ -74,19 +108,80 @@ struct RawLeger {
 
 /// Maps raw GPU VRAM bytes to the largest supported tier (`24`, `16`, `12`, or `8`).
 pub fn profile_from_bytes(vram_bytes: u64) -> u32 {
-    if vram_bytes == 0 {
+    profile_from_bytes_for_backend(vram_bytes, GpuBackend::Cuda)
+}
+
+/// Maps GPU/Unified memory bytes to a VRAM tier, applying upstream `fe69290`'s
+/// **55 % Apple Silicon Unified-Memory rule** on Metal (e.g., 16 GB Mac -> 8 GB tier, 36 GB -> 16 GB, 64+ GB -> 24 GB).
+pub fn profile_from_bytes_for_backend(memory_bytes: u64, backend: GpuBackend) -> u32 {
+    if memory_bytes == 0 {
         return 24;
     }
-    let gb = vram_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
-    if gb >= 22.0 {
+    let raw_gb = memory_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
+    let effective_gb = match backend {
+        GpuBackend::AppleMetal => raw_gb * 0.55,
+        _ => raw_gb,
+    };
+    if effective_gb >= 22.0 {
         24
-    } else if gb >= 14.0 {
+    } else if effective_gb >= 14.0 {
         16
-    } else if gb >= 10.0 {
+    } else if effective_gb >= 10.0 {
         12
     } else {
         8
     }
+}
+
+/// Replaces CUDA-only `*_int8_convrot*.safetensors` weights with Metal/ROCm-safe BF16/FP8 variants (`fe69290`).
+pub fn rewrite_non_cuda_weights(graph: &mut Value, backend: GpuBackend) -> Vec<SwapRecord> {
+    let mut swaps = Vec::new();
+    if matches!(backend, GpuBackend::Cuda) {
+        return swaps;
+    }
+    let Some(obj) = graph.as_object_mut() else {
+        return swaps;
+    };
+    for node in obj.values_mut() {
+        let Some(inputs) = node.get_mut("inputs").and_then(|v| v.as_object_mut()) else {
+            continue;
+        };
+        for key in ["unet_name", "clip_name", "model"] {
+            let Some(cur) = inputs.get(key).and_then(|v| v.as_str()).map(|s| s.to_string()) else {
+                continue;
+            };
+            if !cur.contains("int8_convrot") {
+                continue;
+            }
+            let replacement = if cur.contains("qwen3vl_4b") {
+                "qwen3vl_4b_bf16.safetensors".to_string()
+            } else if cur.contains("fasth3") {
+                "fastvideo_fasth3_8step_v2_bf16.safetensors".to_string()
+            } else {
+                cur.replace("_int8_convrot", "_bf16")
+            };
+            inputs.insert(key.to_string(), Value::String(replacement.clone()));
+            swaps.push(SwapRecord {
+                from: cur,
+                to: replacement,
+                loader_changed_to: Some(format!("{:?}_bf16_fallback", backend)),
+            });
+        }
+    }
+    swaps
+}
+
+/// Downgrades a graph for BOTH VRAM tier AND non-CUDA accelerator compatibility (`Metal` / `ROCm`).
+pub fn downgrade_graph_for_backend(
+    graph: &Value,
+    profile_gb: u32,
+    backend: GpuBackend,
+    installed_by_loader: Option<&HashMap<String, HashSet<String>>>,
+) -> DowngradeResult {
+    let mut res = downgrade_graph(graph, profile_gb, installed_by_loader);
+    let non_cuda_swaps = rewrite_non_cuda_weights(&mut res.graph, backend);
+    res.swaps.extend(non_cuda_swaps);
+    res
 }
 
 /// Resolves active VRAM profile from optional job override -> `CREATOROS_VRAM` env -> detected bytes.
@@ -349,5 +444,23 @@ mod tests {
         let res = downgrade_graph(&graph, 12, None);
         assert_eq!(res.graph["u"]["inputs"]["unet_name"], "flux-2-klein-4b.safetensors");
         assert_eq!(res.graph["c"]["inputs"]["clip_name"], "qwen_3_4b.safetensors");
+    }
+
+    #[test]
+    fn applies_apple_metal_55pct_unified_rule_and_non_cuda_int8_swap() {
+        let gb = 1024u64 * 1024 * 1024;
+        // 16 GB Mac -> 8.8 GB effective -> 8 GB tier; 36 GB -> 19.8 -> 16 GB tier; 64 GB -> 35.2 -> 24 GB tier
+        assert_eq!(profile_from_bytes_for_backend(16 * gb, GpuBackend::AppleMetal), 8);
+        assert_eq!(profile_from_bytes_for_backend(36 * gb, GpuBackend::AppleMetal), 16);
+        assert_eq!(profile_from_bytes_for_backend(64 * gb, GpuBackend::AppleMetal), 24);
+
+        let g = serde_json::json!({
+            "c": { "class_type": "CLIPLoader", "inputs": { "clip_name": "qwen3vl_4b_int8_convrot.safetensors", "type": "flux3" } },
+            "h3": { "class_type": "UNETLoader", "inputs": { "unet_name": "fastvideo_fasth3_8step_v2_pruned_int8_convrot.safetensors" } }
+        });
+        let res = downgrade_graph_for_backend(&g, 24, GpuBackend::AppleMetal, None);
+        assert_eq!(res.graph["c"]["inputs"]["clip_name"], "qwen3vl_4b_bf16.safetensors");
+        assert_eq!(res.graph["h3"]["inputs"]["unet_name"], "fastvideo_fasth3_8step_v2_bf16.safetensors");
+        assert_eq!(res.swaps.len(), 2);
     }
 }

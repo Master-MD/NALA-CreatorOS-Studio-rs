@@ -456,15 +456,120 @@ pub fn probe_nala_ecosystem(port: u16) -> NalaBridgeStatus {
     }
 }
 
+/// **`DREAM-COS-02` (LIVE in v1.2.0)**: Opt-in SwitchYard GPU-1 Pre-Render Unload & Post-Render Warm-Up Handshake.
+///
+/// Activated when `NALA_SWITCHYARD_LEASE=1` is set in env or `0600` `nala.env`.
+/// Never hardcodes any cluster IPs or keys; uses only user-configured `NALA_OMNI_URL` & `NALA_OMNI_API_KEY`.
+pub struct SwitchYardVramLease {
+    omni_base: String,
+    api_key: Option<String>,
+    active: bool,
+}
+
+impl SwitchYardVramLease {
+    pub fn try_acquire() -> Self {
+        let enabled = env::var("NALA_SWITCHYARD_LEASE")
+            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+            .unwrap_or(false);
+        let ep = discover_endpoints();
+        let Some(omni) = ep.omni_url.filter(|_| enabled) else {
+            return Self {
+                omni_base: String::new(),
+                api_key: None,
+                active: false,
+            };
+        };
+        let key = env::var("NALA_OMNI_API_KEY").ok().filter(|s| !s.trim().is_empty());
+        let base = omni.trim_end_matches("/v1").trim_end_matches('/').to_string();
+        let mut headers = vec![("Content-Type".to_string(), "application/json".to_string())];
+        if let Some(ref k) = key {
+            headers.push(("Authorization".into(), format!("Bearer {}", k)));
+        }
+        let body = json!({ "action": "acquire_render_vram", "caller": "nala-creatoros-studio-rs" }).to_string();
+        let ok = net::http_raw(&base, "POST", "/api/vram/lease", &headers, body.as_bytes(), 4)
+            .map(|(c, _)| c < 400)
+            .unwrap_or(false);
+        Self {
+            omni_base: base,
+            api_key: key,
+            active: ok,
+        }
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.active
+    }
+}
+
+impl Drop for SwitchYardVramLease {
+    fn drop(&mut self) {
+        if !self.active || self.omni_base.is_empty() {
+            return;
+        }
+        let mut headers = vec![("Content-Type".to_string(), "application/json".to_string())];
+        if let Some(ref k) = self.api_key {
+            headers.push(("Authorization".into(), format!("Bearer {}", k)));
+        }
+        let body = json!({ "action": "release_render_vram", "caller": "nala-creatoros-studio-rs" }).to_string();
+        let _ = net::http_raw(&self.omni_base, "POST", "/api/vram/release", &headers, body.as_bytes(), 4);
+    }
+}
+
+/// **`DREAM-COS-03` (LIVE in v1.2.0)**: Zero-Copy Hardlink Media Handoff (`0 MB` duplicate storage)
+/// with `SEC-03` canonical containment, falling back cleanly to direct path import across filesystems.
+pub fn handoff_media_zero_copy(source_root: &Path, media_path: &Path, shared_handoff_dir: &Path) -> Result<PathBuf, String> {
+    let canonical = security::canonical_contained_path(source_root, media_path)?;
+    let fname = canonical
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or("Invalid media filename")?;
+    let safe_name = security::sanitize_filename(fname)?;
+    fs::create_dir_all(shared_handoff_dir).map_err(|e| e.to_string())?;
+    let target = shared_handoff_dir.join(&safe_name);
+    if target.exists() {
+        return Ok(target);
+    }
+    match fs::hard_link(&canonical, &target) {
+        Ok(()) => Ok(target),
+        Err(_) => Ok(canonical),
+    }
+}
+
+/// **`DREAM-COS-03` (LIVE in v1.2.0)**: Atomically mirrors the Persona Vault JSON into a shared
+/// CineSync handoff folder so both standalone CreatorOS and CineSync share identical Character LoRAs.
+pub fn sync_persona_vault_to_shared(persona_src: &Path, shared_dir: &Path) -> Result<Value, String> {
+    fs::create_dir_all(shared_dir).map_err(|e| e.to_string())?;
+    let dest = shared_dir.join("creatoros_personas_sync.json");
+    let raw = if persona_src.exists() {
+        fs::read_to_string(persona_src).map_err(|e| e.to_string())?
+    } else {
+        "{\"active\":null,\"personas\":[]}\n".to_string()
+    };
+    let tmp = dest.with_extension("json.tmp");
+    fs::write(&tmp, &raw).map_err(|e| e.to_string())?;
+    fs::rename(&tmp, &dest).map_err(|e| e.to_string())?;
+    Ok(json!({
+        "ok": true,
+        "synced_to": dest.display().to_string(),
+        "zero_copy_hardlinks_ready": true
+    }))
+}
+
 /// Sends a rendered local image or video directly into a running `NALA-CineSync-Studio` instance.
 pub fn send_media_to_cinesync(media_path: &Path) -> Result<Value, String> {
     if !media_path.exists() {
         return Err(format!("Media file not found: {}", media_path.display()));
     }
     let ep = discover_endpoints();
+    let handoff_dir = default_data_dir().join("cinesync_handoff");
+    let handed = media_path
+        .parent()
+        .and_then(|root| handoff_media_zero_copy(root, media_path, &handoff_dir).ok())
+        .unwrap_or_else(|| media_path.to_path_buf());
     let payload = json!({
-        "paths": [media_path.display().to_string()],
-        "source": "nala-creatoros-studio-rs"
+        "paths": [handed.display().to_string()],
+        "source": "nala-creatoros-studio-rs",
+        "zero_copy_handoff": handed != media_path
     });
     let (code, body) = net::http_json(&ep.cinesync_url, "POST", "/api/import", Some(&payload), 10)?;
     if code >= 400 {
@@ -473,7 +578,8 @@ pub fn send_media_to_cinesync(media_path: &Path) -> Result<Value, String> {
     Ok(json!({
         "ok": true,
         "cinesync_url": ep.cinesync_url,
-        "sent": media_path.display().to_string(),
+        "sent": handed.display().to_string(),
+        "zero_copy_handoff": handed != media_path,
         "response": body
     }))
 }
@@ -483,9 +589,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn discovers_safe_default_endpoints() {
+    fn discovers_safe_default_endpoints_and_zero_copy_handoff() {
         let ep = discover_endpoints();
         assert!(ep.comfy_url.starts_with("http://") || ep.comfy_url.starts_with("https://"));
         assert!(ep.cinesync_url.contains("18790") || ep.cinesync_url.starts_with("http"));
+
+        let base = env::temp_dir().join("nala_cos_test_handoff");
+        let src_dir = base.join("media");
+        let dst_dir = base.join("handoff");
+        let _ = fs::create_dir_all(&src_dir);
+        let sample = src_dir.join("clip_demo.mp4");
+        fs::write(&sample, b"demo-bytes").unwrap();
+        let linked = handoff_media_zero_copy(&src_dir, &sample, &dst_dir).unwrap();
+        assert!(linked.exists());
+        let _ = fs::remove_dir_all(&base);
     }
 }

@@ -1,11 +1,10 @@
-# 🇫🇷 NALA-CreatorOS-Studio-rs (`v1.1.0`) — Documentation Française
+# 🇫🇷 NALA-CreatorOS-Studio-rs (`v1.2.0`) — Documentation Française
 
-**[🇩🇪 Deutsch](README_DE.md) · [🇬🇧 English](README_EN.md) · [🇮🇹 Italiano](README_IT.md) · [🇨🇭 Rumantsch](README_RM.md) · [⬅️ Master README](../README.md)**
+**[🇩🇪 Deutsch](README_DE.md) · [🇬🇧 English](README_EN.md) · [🇮🇹 Italiano](README_IT.md) · [🇨🇭 Rumantsch](README_RM.md) · [🪨 Guide Caveman](../CAVEMAN_GUIDE_5LANG.md) · [⬅️ Master README](../README.md)**
 
-**Station de cinéma IA 100 % Native Safe Rust Tri-OS** pour **macOS (Apple Silicon & Intel)**, **Ubuntu Linux (`amd64` & `arm64`)** et **Windows 11 (`x86_64`)** — zéro Python, zéro Node.js, zéro Electron (`~1,1 Mo`).
+**Station de cinéma IA 100 % Native Safe Rust Tri-OS** pour **macOS (Apple Silicon & Intel)**, **Ubuntu Linux (`amd64` & `arm64`)** et **Windows 11 (`x86_64`)** — zéro Python, zéro Node.js, zéro Electron (`~1,2–1,5 Mo`).
 
-## Points Forts & Gains de Performance
-- **Démarrage `< 35 ms` et empreinte `~380×` plus légère** que les serveurs Node.js + Python.
-- **8 Perles Cinéma (`P1`–`P8`) :** Fiche Cinéma visuelle & 56 Looks, Contrôle Qualité vidéo `ffmpeg` sans Python + 1× reprise auto, Recettes Turbo 4-Step (`440 s → 59 s`), Adaptateur VRAM `8–24 Go`, Couverture 3 plans, Re-Shoot Angle, Édition vidéo Ripple, Empileur LoRA Persona, Convertisseur Éditeur→API ComfyUI & Restauration HD `SeedVR2`.
-- **Pont NALA-OS & ComfyUI :** Découverte automatique via `nala.env` (`chmod 0600`, zéro PII), enregistrement `NALA/AppRegistry v1`, **22 outils MCP** et envoi en 1 clic vers `NALA-CineSync-Studio`.
-- **Cockpit Dream / REA / RSI à 2 clics :** Triple-Conseil GPU local (3–7 tours), Matrice de Solutions & Delta, confirmation en 2 clics (*« Voulez-vous vraiment ? »*) et générateur de prompts Multi-IDE (**Codex, Antigravity, ZCode, OpenCode**).
+## Nouveautés de `v1.2.0`
+- **Parité Upstream (`main` + `macos` + `rocm`) :** **Plan Long dirigé** (MiniMax H3, `2–8` fenêtres, `17,2–64,0 s`), **FastH3 V2 8-Step** & Avatar parlant, **FLUX 3 Klein Multi-Référence** (1–4 photos) et **profil Apple Metal 55 % mémoire unifiée + conversion `int8_convrot → bf16`**.
+- **Dreams Vague 1 ACTIFS (`DREAM-COS-01..04`) :** Client **WebSocket RFC-6455** en Rust pur (`0` crate), **Bail VRAM SwitchYard**, **transfert Zero-Copy par lien dur vers CineSync** et **vérification flux optique Rust pur** (`< 50 ms`, zéro OpenCV).
+- **Sécurité (`SEC-01..06`) & 26 outils MCP :** En-têtes CSP & Permissions-Policy, protection Slowloris, découverte `/usr/share` sous Linux, CI Rust natif et cockpit Dream/REA/RSI Vague 2 (`DREAM-COS-05..08`) à 2 clics + prompts Multi-IDE (**Codex, Antigravity, ZCode, OpenCode**).

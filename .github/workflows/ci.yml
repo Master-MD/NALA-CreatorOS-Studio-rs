@@ -1,7 +1,4 @@
-# Vérifications à chaque push et pull request : types, build du front, syntaxe
-# du serveur et des recettes. Rien ne tourne contre ComfyUI ici (pas de GPU) :
-# les serveurs ne sont jamais importés, seulement vérifiés (`node --check`).
-name: CI
+name: Native Safe Rust CI & sHeriFF Gate
 
 on:
   push:
@@ -11,27 +8,34 @@ permissions:
   contents: read
 
 jobs:
-  verifier:
+  verify:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - name: Types et build du front
-        run: npm run build
-      - name: Syntaxe du serveur et des scripts
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Zero-Python & Zero-Node Enforcement
         run: |
-          for f in server/*.js scripts/*.mjs scripts/installer/*.mjs scripts/agent/*.mjs; do
-            [ -f "$f" ] && node --check "$f"
-          done
-      - name: Recettes (JSON valide)
+          if find . -maxdepth 3 -not -path './.git/*' \( -name '*.py' -o -name '*.mjs' -o -name 'package.json' \) | grep -q .; then
+            echo "ERROR: Legacy Python/Node files detected in Rust repository!"
+            exit 1
+          fi
+      - name: Version-SSOT & JSON Integrity Gate
         run: |
-          for f in workflows/*.json; do
-            node -e "JSON.parse(require('fs').readFileSync(process.argv[1], 'utf8'))" "$f" || { echo "JSON invalide : $f"; exit 1; }
+          VER="$(tr -d ' \n\r' < VERSION)"
+          grep -q "version = \"${VER}\"" Cargo.toml || { echo "Version-SSOT mismatch"; exit 1; }
+          for f in workflows/*.json data/*.json extensions/*/*.json extensions-catalogue/*/*.json; do
+            [ -f "$f" ] || continue
+            jq empty "$f" || { echo "Invalid JSON: $f"; exit 1; }
           done
-      - name: Lint
-        run: npx oxlint
-        continue-on-error: true
+      - name: Cargo Test (Strict -D warnings)
+        env:
+          RUSTFLAGS: "-D warnings"
+        run: cargo test --all-targets
+      - name: Cargo Build Release (Reproducible)
+        env:
+          RUSTFLAGS: "-D warnings --remap-path-prefix=/home/runner=/build"
+        run: cargo build --release
+      - name: Binary Self-Test & CycloneDX SBOM
+        run: |
+          ./target/release/nala-creatoros-studio-rs --self-test
+          ./target/release/nala-creatoros-studio-rs --emit-sbom | jq -e '.bomFormat == "CycloneDX"'

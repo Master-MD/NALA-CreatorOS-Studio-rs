@@ -8,12 +8,12 @@ use nala_creatoros_studio_rs::nala_bridge;
 use nala_creatoros_studio_rs::persona::{self, LoraEntry};
 use nala_creatoros_studio_rs::server;
 use nala_creatoros_studio_rs::turbo;
-use nala_creatoros_studio_rs::vram;
+use nala_creatoros_studio_rs::vram::{self, GpuBackend};
 use nala_creatoros_studio_rs::workflows;
+use nala_creatoros_studio_rs::ws;
 use nala_creatoros_studio_rs::VERSION;
 use serde_json::json;
 use std::env;
-use std::path::Path;
 use std::process::Command;
 use std::thread;
 use std::time::Duration;
@@ -75,12 +75,24 @@ fn run_self_test() -> Result<(), String> {
     if count != 1 || stacked.get("persona_lora_0").is_none() {
         return Err("P7 Persona LoRA Stacker failed".into());
     }
-    // P8: SeedVR2 Restore + Dream 2-Click Gate + Multi-IDE Prompt + 22 MCP Tools
+    // P8: SeedVR2 Restore + Upstream Long Take + FastH3 V2 + FLUX 3 Multi-Ref + Metal 55% + RFC-6455 WS
     let rest = workflows::plan_seedvr_restore("photo", "archive.png", true, true, true, false, 1440, 7)?;
     if rest.stages.len() != 2 {
         return Err("P8 SeedVR2 plan failed".into());
     }
-    let ide_p = dream_rsi::compile_multi_ide_prompt("DREAM-COS-01-COMFY-WS-LIVE", "codex")?;
+    let lt = director::build_long_take_plan("selftest_take", "hero.png", "16:9", 4, "approve", &[], 42)?;
+    if lt.total_frames != 787 {
+        return Err("Upstream Long Take frame calculation failed".into());
+    }
+    let f3 = turbo::build_flux3_klein_ref_graph(&["ref1.png".into()], "studio portrait", 1024, 1344, 7, "test/f3")?;
+    let metal_swap = vram::downgrade_graph_for_backend(&f3, 16, GpuBackend::AppleMetal, None);
+    if metal_swap.graph["clip"]["inputs"]["clip_name"] != "qwen3vl_4b_bf16.safetensors" {
+        return Err("Upstream Metal/ROCm int8_convrot BF16 rewrite failed".into());
+    }
+    if ws::compute_accept_key("dGhlIHNhbXBsZSBub25jZQ==") != "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=" {
+        return Err("DREAM-COS-01 RFC-6455 WebSocket SHA-1/Base64 handshake check failed".into());
+    }
+    let ide_p = dream_rsi::compile_multi_ide_prompt("DREAM-COS-05-MULTI-NODE-CLUSTER-DISPATCH", "codex")?;
     if ide_p["ends_with_mandatory_directive"] != true {
         return Err("Dream Multi-IDE mandatory closing directive verification failed".into());
     }
@@ -90,11 +102,11 @@ fn run_self_test() -> Result<(), String> {
         return Err("MCP JSON-RPC ping failed".into());
     }
     let tool_count = mcp::tools_list().as_array().map(|a| a.len()).unwrap_or(0);
-    if tool_count < 22 {
-        return Err(format!("Expected >= 22 MCP tools, got {}", tool_count));
+    if tool_count < 26 {
+        return Err(format!("Expected >= 26 MCP tools, got {}", tool_count));
     }
     let ep = nala_bridge::discover_endpoints();
-    let wf_count = workflows::list_workflows(Path::new("workflows")).len();
+    let wf_count = workflows::list_workflows(&ctx.workflows_dir).len();
     println!(
         "{}",
         json!({
@@ -106,15 +118,18 @@ fn run_self_test() -> Result<(), String> {
             "zero_node": true,
             "pearls_verified": [
                 "P1_ShotCard_56Looks",
-                "P2_ClipQA_Cuts",
-                "P3_Turbo4Step",
-                "P4_VRAM_8_24GB",
-                "P5_Coverage_Reshoot",
+                "P2_ClipQA_Cuts_OpticalFlow",
+                "P3_Turbo4Step_FastH3V2_Flux3Ref",
+                "P4_VRAM_8_24GB_Metal55_ROCm",
+                "P5_Coverage_Reshoot_LongTake",
                 "P6_Ripple",
                 "P7_PersonaLoRA_Trainer",
                 "P8_WorkflowAPI_SeedVR2",
-                "NALA_Bridge_AppRegistry",
-                "Dream_RSI_2Click_MultiIDE"
+                "DREAM_COS_01_RFC6455_WS",
+                "DREAM_COS_02_SwitchYard_Lease",
+                "DREAM_COS_03_CineSync_ZeroCopy",
+                "DREAM_COS_04_OpticalFlow_QA",
+                "SEC_01_06_CSP_Slowloris"
             ],
             "looks_count": looks.len(),
             "workflows_count": wf_count,

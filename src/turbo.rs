@@ -66,6 +66,24 @@ pub const TURBO_RECIPES: &[TurboRecipeSpec] = &[
         lora: None,
         description: "Seamless LTX-2.5 I2V with native synchronized audio and single-tile decode up to 241 frames.",
     },
+    TurboRecipeSpec {
+        id: "fasth3_v2_8step",
+        name: "FastH3 V2 8-Step Cinema & Talking Avatar",
+        category: "video_h3",
+        steps: 8,
+        speedup_label: "8-Step Cinema + Lip-Sync (24 fps)",
+        lora: None,
+        description: "Upstream daa3e21 FastH3 V2 8-step video & talking-avatar graph (auto-swaps int8_convrot to BF16 on Metal/ROCm).",
+    },
+    TurboRecipeSpec {
+        id: "flux3_klein_multiref",
+        name: "FLUX 3 Image Klein Multi-Reference Photo",
+        category: "photo_gen",
+        steps: 16,
+        speedup_label: "Up to 4 Reference Photos (Identity Lock)",
+        lora: None,
+        description: "Upstream b94a6b3 ReferenceMultiLatent photo synthesis on FLUX 3 Image Klein with multi-photo identity conditioning.",
+    },
 ];
 
 pub const TRANSITION_EFFECTS: &[TransitionSpec] = &[
@@ -336,12 +354,85 @@ pub fn build_ltx_transition_graph(
     }))
 }
 
+/// Builds an upstream **`FastH3 V2 8-Step`** (`daa3e21`) ComfyUI API graph (with optional audio for Talking Avatar).
+pub fn build_fasth3_v2_graph(
+    source_image: &str,
+    prompt: &str,
+    audio_file: Option<&str>,
+    aspect: &str,
+    frames: u32,
+    seed: u64,
+    filename_prefix: &str,
+) -> Value {
+    let (w, h) = match aspect {
+        "16:9" => (1280u32, 720u32),
+        "1:1" => (960, 960),
+        _ => (720, 1280),
+    };
+    let len = frames.clamp(49, 226);
+    let mut g = json!({
+        "unet": { "class_type": "UNETLoader", "inputs": { "unet_name": "fastvideo_fasth3_8step_v2_pruned_int8_convrot.safetensors", "weight_dtype": "default" } },
+        "clip": { "class_type": "CLIPLoader", "inputs": { "clip_name": "umt5_xxl_fp8_e4m3fn_scaled.safetensors", "type": "wan", "device": "default" } },
+        "vae":  { "class_type": "VAELoader", "inputs": { "vae_name": "minimax_h3_vae_bf16.safetensors" } },
+        "img":  { "class_type": "LoadImage", "inputs": { "image": source_image } },
+        "pos":  { "class_type": "CLIPTextEncode", "inputs": { "clip": ["clip", 0], "text": prompt } },
+        "neg":  { "class_type": "CLIPTextEncode", "inputs": { "clip": ["clip", 0], "text": "blurry, flicker, deformed face, static, artifacts" } },
+        "lat":  { "class_type": "EmptyH3LatentVideo", "inputs": { "width": w, "height": h, "length": len, "batch_size": 1 } },
+        "ks":   { "class_type": "KSampler", "inputs": { "model": ["unet", 0], "seed": seed, "steps": 8, "cfg": 1.0, "sampler_name": "euler", "scheduler": "simple", "positive": ["pos", 0], "negative": ["neg", 0], "latent_image": ["lat", 0], "denoise": 1.0 } },
+        "dec":  { "class_type": "VAEDecode", "inputs": { "samples": ["ks", 0], "vae": ["vae", 0] } },
+        "vid":  { "class_type": "CreateVideo", "inputs": { "images": ["dec", 0], "fps": 24, "bit_depth": 8 } },
+        "save": { "class_type": "SaveVideo", "inputs": { "video": ["vid", 0], "filename_prefix": filename_prefix, "format": "auto", "codec": "auto" } }
+    });
+    if let Some(aud) = audio_file.filter(|s| !s.trim().is_empty()) {
+        g["aud"] = json!({ "class_type": "LoadAudio", "inputs": { "audio": aud } });
+        g["vid"]["inputs"]["audio"] = json!(["aud", 0]);
+        g["avatar_sync"] = json!({ "class_type": "H3AudioLipSyncConditioning", "inputs": { "positive": ["pos", 0], "audio": ["aud", 0], "reference_image": ["img", 0] } });
+        g["ks"]["inputs"]["positive"] = json!(["avatar_sync", 0]);
+    }
+    g
+}
+
+/// Builds an upstream **`FLUX 3 Image Klein Multi-Reference Photo`** (`b94a6b3`) ComfyUI API graph
+/// wiring 1–4 reference photos into `ReferenceMultiLatent` for razor-sharp character/outfit identity.
+pub fn build_flux3_klein_ref_graph(
+    reference_images: &[String],
+    prompt: &str,
+    width: u32,
+    height: u32,
+    seed: u64,
+    filename_prefix: &str,
+) -> Result<Value, String> {
+    if reference_images.is_empty() {
+        return Err("Provide at least 1 reference image for FLUX 3 Klein Multi-Reference".into());
+    }
+    let w = round_dim(width, 16, 512);
+    let h = round_dim(height, 16, 512);
+    let mut g = json!({
+        "unet": { "class_type": "UNETLoader", "inputs": { "unet_name": "flux-3-image-klein-distilled.safetensors", "weight_dtype": "default" } },
+        "clip": { "class_type": "CLIPLoader", "inputs": { "clip_name": "qwen3vl_4b_int8_convrot.safetensors", "type": "flux3", "device": "default" } },
+        "vae":  { "class_type": "VAELoader", "inputs": { "vae_name": "flux2-vae.safetensors" } },
+        "pos":  { "class_type": "CLIPTextEncode", "inputs": { "clip": ["clip", 0], "text": prompt } },
+        "neg":  { "class_type": "ConditioningZeroOut", "inputs": { "conditioning": ["pos", 0] } },
+        "ref":  { "class_type": "ReferenceMultiLatent", "inputs": { "positive": ["pos", 0], "negative": ["neg", 0], "vae": ["vae", 0], "resolution": "keep resolution" } },
+        "lat":  { "class_type": "EmptySD3LatentImage", "inputs": { "width": w, "height": h, "batch_size": 1 } },
+        "ks":   { "class_type": "KSampler", "inputs": { "model": ["unet", 0], "seed": seed, "steps": 16, "cfg": 1.0, "sampler_name": "euler", "scheduler": "simple", "positive": ["ref", 0], "negative": ["ref", 1], "latent_image": ["lat", 0], "denoise": 1.0 } },
+        "dec":  { "class_type": "VAEDecode", "inputs": { "samples": ["ks", 0], "vae": ["vae", 0] } },
+        "save": { "class_type": "SaveImage", "inputs": { "images": ["dec", 0], "filename_prefix": filename_prefix } }
+    });
+    for (idx, img) in reference_images.iter().take(4).enumerate() {
+        let nid = format!("ref_img_{}", idx);
+        g[&nid] = json!({ "class_type": "LoadImage", "inputs": { "image": img } });
+        g["ref"]["inputs"][format!("images.image{}", idx)] = json!([nid, 0]);
+    }
+    Ok(g)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn builds_turbo_and_transition_graphs() {
+    fn builds_turbo_transition_fasth3_and_flux3_ref_graphs() {
         let g1 = build_qwen_edit_4step_graph("in.png", "relight golden hour", 42, "out/qwen");
         assert_eq!(g1["ks"]["inputs"]["steps"], 4);
 
@@ -353,5 +444,12 @@ mod tests {
         assert_eq!(tr["lat"]["inputs"]["width"], 1280);
         assert_eq!(tr["lat"]["inputs"]["height"], 704);
         assert_eq!(ltx_frame_count(10.0, 24), 241);
+
+        let h3 = build_fasth3_v2_graph("face.png", "speaking on stage", Some("voice.wav"), "16:9", 121, 9, "out/h3");
+        assert_eq!(h3["ks"]["inputs"]["steps"], 8);
+        assert!(h3.get("avatar_sync").is_some());
+
+        let f3 = build_flux3_klein_ref_graph(&["ref1.png".into(), "ref2.png".into()], "concert portrait", 1024, 1344, 12, "out/f3").unwrap();
+        assert_eq!(f3["ref"]["inputs"]["images.image1"], json!(["ref_img_1", 0]));
     }
 }

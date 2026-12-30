@@ -6,10 +6,12 @@
 
 use crate::clip_qa::{self, ClipQaReport};
 use crate::comfy;
+use crate::nala_bridge::SwitchYardVramLease;
 use crate::net;
 use crate::persona::{LoraArch, PersonaVault};
 use crate::security;
 use crate::workflows;
+use crate::ws::{self, ComfyWsEvent};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::fs;
@@ -40,6 +42,11 @@ pub struct RenderJob {
     pub persona_loras_injected: usize,
     pub take: u8,
     pub retake_of: Option<String>,
+    pub progress_step: u64,
+    pub progress_max: u64,
+    pub current_node: Option<String>,
+    pub ws_live: bool,
+    pub switchyard_lease_active: bool,
     pub outputs: Vec<String>,
     pub qa_report: Option<ClipQaReport>,
     pub error: Option<String>,
@@ -196,6 +203,11 @@ impl JobManager {
             persona_loras_injected: prepared.persona_loras_injected,
             take,
             retake_of,
+            progress_step: 0,
+            progress_max: 0,
+            current_node: None,
+            ws_live: false,
+            switchyard_lease_active: false,
             outputs: Vec::new(),
             qa_report: None,
             error: None,
@@ -249,8 +261,14 @@ impl JobManager {
         arch: LoraArch,
         take: u8,
     ) {
-        self.update_job(&id, |j| j.status = "submitting".into());
-        let prompt_id = match comfy::submit_prompt(&comfy_url, "nala-creatoros-studio-rs", &graph, None, None) {
+        let _vram_lease = SwitchYardVramLease::try_acquire();
+        let lease_active = _vram_lease.is_active();
+        self.update_job(&id, |j| {
+            j.status = "submitting".into();
+            j.switchyard_lease_active = lease_active;
+        });
+        let client_id = "nala-creatoros-studio-rs";
+        let prompt_id = match comfy::submit_prompt(&comfy_url, client_id, &graph, None, None) {
             Ok(resp) => match resp["prompt_id"].as_str() {
                 Some(pid) => pid.to_string(),
                 None => {
@@ -275,10 +293,42 @@ impl JobManager {
             j.prompt_id = Some(prompt_id.clone());
         });
 
-        // Poll /history/{prompt_id} up to 15 minutes (every 2s)
+        // DREAM-COS-01: Stream live RFC-6455 WebSocket progress from ComfyUI (falls back cleanly to HTTP polling).
+        let ws_mgr = self.clone();
+        let ws_job_id = id.clone();
+        let ws_res = ws::watch_comfy_prompt_ws(&comfy_url, client_id, &prompt_id, 900, |ev| match ev {
+            ComfyWsEvent::Progress { value, max, node, .. } => {
+                ws_mgr.update_job(&ws_job_id, |j| {
+                    j.ws_live = true;
+                    j.progress_step = value;
+                    j.progress_max = max;
+                    if node.is_some() {
+                        j.current_node = node;
+                    }
+                });
+            }
+            ComfyWsEvent::Executing { node, .. } => {
+                ws_mgr.update_job(&ws_job_id, |j| {
+                    j.ws_live = true;
+                    j.current_node = node;
+                });
+            }
+            ComfyWsEvent::ExecutionError { message, .. } => {
+                ws_mgr.update_job(&ws_job_id, |j| {
+                    j.ws_live = true;
+                    j.error = Some(message);
+                });
+            }
+            _ => {}
+        });
+
+        // Harvest from /history/{prompt_id} (immediate if WS saw completion, else graceful 2s HTTP fallback)
+        let max_polls = if matches!(ws_res, Ok(true)) { 10 } else { 450 };
         let mut harvested = Vec::new();
-        for _ in 0..450 {
-            thread::sleep(Duration::from_secs(2));
+        for poll_idx in 0..max_polls {
+            if poll_idx > 0 || !matches!(ws_res, Ok(true)) {
+                thread::sleep(Duration::from_secs(if matches!(ws_res, Ok(true)) { 1 } else { 2 }));
+            }
             let Ok(hist) = comfy::fetch_history(&comfy_url, &prompt_id) else { continue };
             let Some(entry) = hist.get(&prompt_id) else { continue };
             let Some(outputs) = entry.get("outputs").and_then(|v| v.as_object()) else { continue };

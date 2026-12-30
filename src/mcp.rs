@@ -39,14 +39,28 @@ impl McpContext {
             .unwrap_or_else(|_| {
                 let candidate = root.join("workflows");
                 if candidate.exists() {
-                    candidate
-                } else {
-                    std::env::current_exe()
-                        .ok()
-                        .and_then(|e| e.parent().map(|p| p.join("../Resources/workflows")))
-                        .filter(|p| p.exists())
-                        .unwrap_or(candidate)
+                    return candidate;
                 }
+                if let Some(mac_res) = std::env::current_exe()
+                    .ok()
+                    .and_then(|e| e.parent().map(|p| p.join("../Resources/workflows")))
+                    .filter(|p| p.exists())
+                {
+                    return mac_res;
+                }
+                let linux_share = PathBuf::from("/usr/share/nala-creatoros-studio/workflows");
+                if linux_share.exists() {
+                    return linux_share;
+                }
+                let user_share = nala_bridge::user_home()
+                    .join(".local")
+                    .join("share")
+                    .join("nala-creatoros-studio")
+                    .join("workflows");
+                if user_share.exists() {
+                    return user_share;
+                }
+                candidate
             });
         let data = nala_bridge::default_data_dir();
         let port: u16 = std::env::var("NALA_CREATOROS_PORT")
@@ -306,6 +320,61 @@ pub fn tools_list() -> Value {
                 },
                 "required": ["proposal_id"]
             }
+        },
+        {
+            "name": "build_long_take_plan",
+            "description": "Upstream Long Take Director (daa3e21): Build a 2-8 window MiniMax H3 long-take graph (17.2s-64.0s @ 24fps) with reroll/approve/rewind/blend director actions.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "take_id": { "type": "string" },
+                    "source_image": { "type": "string" },
+                    "aspect": { "type": "string", "enum": ["16:9", "9:16", "1:1"], "default": "16:9" },
+                    "windows": { "type": "integer", "minimum": 2, "maximum": 8, "default": 4 },
+                    "action": { "type": "string", "enum": ["reroll", "approve", "rewind", "blend"], "default": "approve" },
+                    "prompts": { "type": "array", "items": { "type": "string" } },
+                    "seed": { "type": "integer", "default": 42 }
+                },
+                "required": ["take_id", "source_image"]
+            }
+        },
+        {
+            "name": "build_fasth3_v2_graph",
+            "description": "Upstream FastH3 V2 8-Step (daa3e21): Build a FastH3 V2 video or Talking Avatar graph with automatic Metal/ROCm BF16 weight swap when non-CUDA.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "source_image": { "type": "string" },
+                    "prompt": { "type": "string" },
+                    "audio_file": { "type": "string" },
+                    "aspect": { "type": "string", "default": "16:9" },
+                    "frames": { "type": "integer", "default": 121 },
+                    "seed": { "type": "integer", "default": 42 },
+                    "backend": { "type": "string", "enum": ["cuda", "apple_metal", "amd_rocm"], "default": "cuda" }
+                },
+                "required": ["source_image", "prompt"]
+            }
+        },
+        {
+            "name": "build_flux3_klein_ref",
+            "description": "Upstream FLUX 3 Image Klein Multi-Reference (b94a6b3): Synthesize identity-locked photography from 1-4 reference photos via ReferenceMultiLatent.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "reference_images": { "type": "array", "items": { "type": "string" } },
+                    "prompt": { "type": "string" },
+                    "width": { "type": "integer", "default": 1024 },
+                    "height": { "type": "integer", "default": 1344 },
+                    "seed": { "type": "integer", "default": 42 },
+                    "backend": { "type": "string", "enum": ["cuda", "apple_metal", "amd_rocm"], "default": "cuda" }
+                },
+                "required": ["reference_images", "prompt"]
+            }
+        },
+        {
+            "name": "sync_cinesync_vault",
+            "description": "DREAM-COS-03: Atomically mirror the Persona Vault into the shared NALA-CineSync-Studio handoff directory for zero-copy media & character sync.",
+            "inputSchema": { "type": "object", "properties": {} }
         }
     ])
 }
@@ -530,6 +599,58 @@ pub fn dispatch_tool(ctx: &McpContext, name: &str, args: &Value) -> Result<Value
             let ide = args["ide"].as_str().unwrap_or("antigravity");
             dream_rsi::compile_multi_ide_prompt(pid, ide)
         }
+        "build_long_take_plan" => {
+            let tid = args["take_id"].as_str().ok_or("Missing 'take_id'")?;
+            let src = args["source_image"].as_str().ok_or("Missing 'source_image'")?;
+            let asp = args["aspect"].as_str().unwrap_or("16:9");
+            let wins = args["windows"].as_u64().unwrap_or(4) as u32;
+            let act = args["action"].as_str().unwrap_or("approve");
+            let seed = args["seed"].as_u64().unwrap_or(42);
+            let prompts: Vec<String> = args["prompts"]
+                .as_array()
+                .map(|a| a.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
+                .unwrap_or_default();
+            let plan = director::build_long_take_plan(tid, src, asp, wins, act, &prompts, seed)?;
+            Ok(serde_json::to_value(plan).map_err(|e| e.to_string())?)
+        }
+        "build_fasth3_v2_graph" => {
+            let src = args["source_image"].as_str().ok_or("Missing 'source_image'")?;
+            let prompt = args["prompt"].as_str().ok_or("Missing 'prompt'")?;
+            let aud = args["audio_file"].as_str();
+            let asp = args["aspect"].as_str().unwrap_or("16:9");
+            let frames = args["frames"].as_u64().unwrap_or(121) as u32;
+            let seed = args["seed"].as_u64().unwrap_or(42);
+            let be = match args["backend"].as_str().unwrap_or("cuda") {
+                "apple_metal" => vram::GpuBackend::AppleMetal,
+                "amd_rocm" => vram::GpuBackend::AmdRocm,
+                _ => vram::GpuBackend::Cuda,
+            };
+            let raw = turbo::build_fasth3_v2_graph(src, prompt, aud, asp, frames, seed, "nala/fasth3_v2");
+            let adapted = vram::downgrade_graph_for_backend(&raw, 24, be, None);
+            Ok(serde_json::to_value(adapted).map_err(|e| e.to_string())?)
+        }
+        "build_flux3_klein_ref" => {
+            let imgs: Vec<String> = args["reference_images"]
+                .as_array()
+                .map(|a| a.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
+                .unwrap_or_default();
+            let prompt = args["prompt"].as_str().ok_or("Missing 'prompt'")?;
+            let w = args["width"].as_u64().unwrap_or(1024) as u32;
+            let h = args["height"].as_u64().unwrap_or(1344) as u32;
+            let seed = args["seed"].as_u64().unwrap_or(42);
+            let be = match args["backend"].as_str().unwrap_or("cuda") {
+                "apple_metal" => vram::GpuBackend::AppleMetal,
+                "amd_rocm" => vram::GpuBackend::AmdRocm,
+                _ => vram::GpuBackend::Cuda,
+            };
+            let raw = turbo::build_flux3_klein_ref_graph(&imgs, prompt, w, h, seed, "nala/flux3_ref")?;
+            let adapted = vram::downgrade_graph_for_backend(&raw, 24, be, None);
+            Ok(serde_json::to_value(adapted).map_err(|e| e.to_string())?)
+        }
+        "sync_cinesync_vault" => {
+            let shared = ctx.data_dir.join("cinesync_handoff");
+            nala_bridge::sync_persona_vault_to_shared(&ctx.persona_path(), &shared)
+        }
         _ => Err(format!("Unknown MCP tool: {}", name)),
     }
 }
@@ -608,10 +729,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn lists_all_22_mcp_tools_and_dispatches_dream_prompt() {
+    fn lists_all_26_mcp_tools_and_dispatches_dream_prompt() {
         let ctx = McpContext::from_env();
         let list = handle_jsonrpc(&ctx, &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }));
-        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 22);
+        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 26);
 
         let call = handle_jsonrpc(
             &ctx,
@@ -621,7 +742,7 @@ mod tests {
                 "method": "tools/call",
                 "params": {
                     "name": "compile_ide_prompt",
-                    "arguments": { "proposal_id": "DREAM-COS-01-COMFY-WS-LIVE", "ide": "codex" }
+                    "arguments": { "proposal_id": "DREAM-COS-05-MULTI-NODE-CLUSTER-DISPATCH", "ide": "codex" }
                 }
             }),
         );

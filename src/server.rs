@@ -26,6 +26,7 @@ use std::net::{TcpListener, TcpStream};
 use std::path::Path;
 use std::sync::Arc;
 use std::thread;
+use std::time::Duration;
 
 const STUDIO_HTML: &str = include_str!("../ui/index.html");
 
@@ -113,10 +114,15 @@ fn send_json(stream: &mut TcpStream, code: u16, value: &Value) {
 }
 
 fn read_request(stream: &mut TcpStream) -> Result<Option<HttpRequest>, u16> {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(security::HTTP_IO_TIMEOUT_SECS)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(security::HTTP_IO_TIMEOUT_SECS)));
     let mut reader = BufReader::new(stream);
     let mut request_line = String::new();
     if reader.read_line(&mut request_line).map_err(|_| 400u16)? == 0 {
         return Ok(None);
+    }
+    if request_line.len() > 4096 {
+        return Err(413);
     }
     let parts: Vec<&str> = request_line.split_whitespace().collect();
     if parts.len() < 2 {
@@ -133,11 +139,18 @@ fn read_request(stream: &mut TcpStream) -> Result<Option<HttpRequest>, u16> {
 
     let mut headers = HashMap::new();
     let mut content_len: usize = 0;
+    let mut header_bytes: usize = request_line.len();
+    let mut header_lines: usize = 0;
     loop {
         let mut line = String::new();
         let n = reader.read_line(&mut line).map_err(|_| 400u16)?;
         if n == 0 || line == "\r\n" || line == "\n" {
             break;
+        }
+        header_lines += 1;
+        header_bytes += n;
+        if header_lines > security::MAX_HEADER_LINES || header_bytes > security::MAX_HEADER_BYTES {
+            return Err(413);
         }
         if let Some((k, v)) = line.split_once(':') {
             let key = k.trim().to_ascii_lowercase();
@@ -393,6 +406,33 @@ fn handle_client(mut stream: TcpStream, ctx: Arc<McpContext>) {
         ("POST", ["api", "director", "ripple"]) => {
             let b = parse_body_json(&req);
             match mcp::dispatch_tool(&ctx, "build_ripple_graph", &b) {
+                Ok(v) => send_json(&mut stream, 200, &v),
+                Err(e) => send_json(&mut stream, 400, &json!({ "error": e })),
+            }
+        }
+        ("POST", ["api", "director", "long-take"]) => {
+            let b = parse_body_json(&req);
+            match mcp::dispatch_tool(&ctx, "build_long_take_plan", &b) {
+                Ok(v) => send_json(&mut stream, 200, &v),
+                Err(e) => send_json(&mut stream, 400, &json!({ "error": e })),
+            }
+        }
+        ("POST", ["api", "turbo", "fasth3"]) => {
+            let b = parse_body_json(&req);
+            match mcp::dispatch_tool(&ctx, "build_fasth3_v2_graph", &b) {
+                Ok(v) => send_json(&mut stream, 200, &v),
+                Err(e) => send_json(&mut stream, 400, &json!({ "error": e })),
+            }
+        }
+        ("POST", ["api", "turbo", "flux3-ref"]) => {
+            let b = parse_body_json(&req);
+            match mcp::dispatch_tool(&ctx, "build_flux3_klein_ref", &b) {
+                Ok(v) => send_json(&mut stream, 200, &v),
+                Err(e) => send_json(&mut stream, 400, &json!({ "error": e })),
+            }
+        }
+        ("POST", ["api", "nala", "sync-vault"]) => {
+            match mcp::dispatch_tool(&ctx, "sync_cinesync_vault", &json!({})) {
                 Ok(v) => send_json(&mut stream, 200, &v),
                 Err(e) => send_json(&mut stream, 400, &json!({ "error": e })),
             }

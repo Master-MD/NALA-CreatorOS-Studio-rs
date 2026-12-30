@@ -34,6 +34,7 @@ pub mod server;
 pub mod turbo;
 pub mod vram;
 pub mod workflows;
+pub mod ws;
 
 /// Single Source of Truth release version from `Cargo.toml`.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

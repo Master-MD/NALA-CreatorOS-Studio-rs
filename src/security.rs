@@ -1,31 +1,34 @@
-//! `sHeriFF` 5-Layer Defensive Security Shield (`SEC-01`..`SEC-05`).
+//! `sHeriFF` 6-Layer Defensive Security Shield (`SEC-01`..`SEC-06`).
 //!
-//! Enforces SSRF protection, HTML/SVG breakout sanitization, path-traversal &
-//! shell-injection blocking, 10 MiB request caps, and strict HTTP security headers
-//! — while remaining 100% sovereign (no third-party real-person upload bans or demo locks).
+//! Enforces SSRF protection, HTML/SVG breakout sanitization, canonical path-traversal &
+//! shell-injection blocking, 10 MiB request caps, Slowloris header/timeout limits, and
+//! strict CSP + security headers — while remaining 100% sovereign (no third-party real-person
+//! upload bans or demo censorship locks).
 
 use std::path::{Component, Path, PathBuf};
 
 /// `SEC-04`: Maximum HTTP request body size (10 MiB) to prevent memory DoS.
 pub const MAX_BODY_BYTES: usize = 10 * 1024 * 1024;
 
-/// `SEC-05`: Standard security headers attached to every HTTP response.
+/// `SEC-06`: Maximum HTTP header lines & total header bytes against Slowloris / header flood DoS.
+pub const MAX_HEADER_LINES: usize = 128;
+pub const MAX_HEADER_BYTES: usize = 16 * 1024;
+pub const HTTP_IO_TIMEOUT_SECS: u64 = 15;
+
+/// `SEC-05` + `SEC-06`: Standard hardened security headers attached to every HTTP response.
 pub fn security_headers(version: &str) -> String {
     format!(
         "X-Content-Type-Options: nosniff\r\n\
          X-Frame-Options: SAMEORIGIN\r\n\
          Referrer-Policy: no-referrer\r\n\
+         Permissions-Policy: camera=(), microphone=(), geolocation=()\r\n\
+         Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'\r\n\
          X-NALA-Version: {}\r\n",
         version
     )
 }
 
 /// `SEC-01`: Validates an outbound URL against SSRF & cloud metadata endpoints.
-///
-/// When `allow_local_lan` is `true` (used for local/cluster ComfyUI backends),
-/// loopback and RFC1918 / CGNAT LAN hosts are allowed while cloud link-local
-/// metadata (`169.254.*`, `fd00:ec2::254`, `metadata.google.internal`) and
-/// non-HTTP(S) schemes remain strictly blocked.
 pub fn validate_outbound_url(raw: &str, allow_local_lan: bool) -> Result<String, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.len() > 2048 {
@@ -56,7 +59,6 @@ pub fn validate_outbound_url(raw: &str, allow_local_lan: bool) -> Result<String,
         return Err("URL host is empty".into());
     }
 
-    // Always block cloud metadata & unspecified bind targets.
     if host == "0.0.0.0"
         || host == "::"
         || host.starts_with("169.254.")
@@ -147,7 +149,18 @@ pub fn safe_join(root: &Path, rel: &str) -> Result<PathBuf, String> {
     Ok(out)
 }
 
-/// `SEC-03`: Validates an identifier slug (`a-z0-9_-`, max 64 chars).
+/// `SEC-03`: Verifies via `fs::canonicalize` that an existing `target` stays strictly inside `root`
+/// (prevents symlink escape during zero-copy vault handoff).
+pub fn canonical_contained_path(root: &Path, target: &Path) -> Result<PathBuf, String> {
+    let c_root = std::fs::canonicalize(root).map_err(|e| format!("SEC-03 invalid root: {}", e))?;
+    let c_target = std::fs::canonicalize(target).map_err(|e| format!("SEC-03 invalid target: {}", e))?;
+    if !c_target.starts_with(&c_root) {
+        return Err("SEC-03 canonical containment violation (symlink/directory escape blocked)".into());
+    }
+    Ok(c_target)
+}
+
+/// `SEC-03`: Validates an identifier slug (`a-z0-9_-`, max 48 chars).
 pub fn sanitize_slug(raw: &str) -> String {
     let mut out = String::new();
     let mut prev_sep = true;
@@ -172,12 +185,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn blocks_metadata_ssrf() {
+    fn blocks_metadata_ssrf_and_emits_csp() {
         assert!(validate_outbound_url("http://169.254.169.254/latest/meta-data", true).is_err());
         assert!(validate_outbound_url("http://0.0.0.0:8188", true).is_err());
         assert!(validate_outbound_url("file:///etc/passwd", true).is_err());
         assert!(validate_outbound_url("http://127.0.0.1:8188", false).is_err());
         assert!(validate_outbound_url("http://127.0.0.1:8188", true).is_ok());
+        let hdr = security_headers("1.2.0");
+        assert!(hdr.contains("Content-Security-Policy:"));
+        assert!(hdr.contains("Permissions-Policy:"));
+        assert!(hdr.contains("X-NALA-Version: 1.2.0"));
     }
 
     #[test]

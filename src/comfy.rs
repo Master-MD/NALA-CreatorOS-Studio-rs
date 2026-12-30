@@ -7,7 +7,7 @@
 
 use crate::net;
 use crate::persona::{inject_lora_stack, LoraArch, Persona};
-use crate::vram::{downgrade_graph, resolve_profile, SwapRecord};
+use crate::vram::{downgrade_graph_for_backend, profile_from_bytes_for_backend, resolve_profile, GpuBackend, SwapRecord};
 use crate::workflows::save_workflow_sidecar;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -20,6 +20,7 @@ pub struct ComfyMachineStatus {
     pub reachable: bool,
     pub comfy_version: Option<String>,
     pub device_name: Option<String>,
+    pub gpu_backend: GpuBackend,
     pub vram_total_bytes: u64,
     pub vram_free_bytes: u64,
     pub vram_profile_gb: u32,
@@ -49,6 +50,7 @@ pub fn probe_machine(comfy_url: &str) -> ComfyMachineStatus {
         reachable: false,
         comfy_version: None,
         device_name: None,
+        gpu_backend: GpuBackend::detect(None),
         vram_total_bytes: 0,
         vram_free_bytes: 0,
         vram_profile_gb: 24,
@@ -62,12 +64,17 @@ pub fn probe_machine(comfy_url: &str) -> ComfyMachineStatus {
         status.comfy_version = stats["system"]["comfyui_version"].as_str().map(|s| s.to_string());
         if let Some(dev) = stats["devices"].as_array().and_then(|a| a.first()) {
             status.device_name = dev["name"].as_str().map(|s| s.to_string());
+            status.gpu_backend = GpuBackend::detect(status.device_name.as_deref());
             status.vram_total_bytes = dev["vram_total"].as_u64().unwrap_or(0);
             status.vram_free_bytes = dev["vram_free"].as_u64().unwrap_or(0);
         }
     }
 
-    let (prof, src) = resolve_profile(None, status.vram_total_bytes);
+    let (prof, src) = if std::env::var("CREATOROS_VRAM").is_ok() {
+        resolve_profile(None, status.vram_total_bytes)
+    } else {
+        (profile_from_bytes_for_backend(status.vram_total_bytes, status.gpu_backend), "gpu")
+    };
     status.vram_profile_gb = prof;
     status.profile_source = src.to_string();
 
@@ -113,7 +120,7 @@ pub fn fetch_installed_loaders(comfy_url: &str) -> HashMap<String, HashSet<Strin
 }
 
 /// Prepares any ComfyUI API graph by running:
-/// 1. **Pearl P4** VRAM tier downgrade (`24 / 16 / 12 / 8 GB`)
+/// 1. **Pearl P4** VRAM tier downgrade (`24 / 16 / 12 / 8 GB`) + Metal/ROCm `int8_convrot` auto-swap
 /// 2. **Pearl P7** Automatic Persona LoRA Stacking
 pub fn prepare_graph(
     graph: &Value,
@@ -122,7 +129,18 @@ pub fn prepare_graph(
     persona: Option<&Persona>,
     arch: LoraArch,
 ) -> PreparedSubmission {
-    let dg = downgrade_graph(graph, vram_profile_gb, installed_loaders);
+    prepare_graph_for_backend(graph, vram_profile_gb, GpuBackend::Cuda, installed_loaders, persona, arch)
+}
+
+pub fn prepare_graph_for_backend(
+    graph: &Value,
+    vram_profile_gb: u32,
+    backend: GpuBackend,
+    installed_loaders: Option<&HashMap<String, HashSet<String>>>,
+    persona: Option<&Persona>,
+    arch: LoraArch,
+) -> PreparedSubmission {
+    let dg = downgrade_graph_for_backend(graph, vram_profile_gb, backend, installed_loaders);
     let (final_graph, loras_count) = if let Some(p) = persona {
         inject_lora_stack(&dg.graph, p.loras_for_arch(arch))
     } else {
